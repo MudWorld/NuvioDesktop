@@ -21,6 +21,7 @@ import com.nuvio.app.features.streams.StreamAutoPlaySelector
 import com.nuvio.app.features.streams.StreamBadgePresentation
 import com.nuvio.app.features.streams.StreamBadgeSettingsRepository
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.streams.SourcePreferenceRepository
 import com.nuvio.app.features.streams.StreamLoadCompletion
 import com.nuvio.app.features.streams.StreamParser
 import com.nuvio.app.features.streams.StreamsUiState
@@ -334,10 +335,12 @@ object PlayerStreamsRepository {
             }
 
             fun presentStreamGroup(group: AddonStreamGroup): AddonStreamGroup {
+                // WatchParty: same stream language filter as the source list, so the next episode keeps the language
+                val languageGroup = com.nuvio.app.features.streams.StreamLanguageClassifier.apply(group, playerSettings.streamLanguageFilter)
                 val badgeGroup = StreamBadgePresentation.apply(
-                    groups = listOf(group),
+                    groups = listOf(languageGroup),
                     rules = streamBadgeRules,
-                ).firstOrNull() ?: group
+                ).firstOrNull() ?: languageGroup
                 return DebridStreamPresentation.apply(
                     groups = listOf(badgeGroup),
                     settings = debridSettings,
@@ -441,9 +444,14 @@ object PlayerStreamsRepository {
                 launch { publishCompletion(StreamLoadCompletion.Addon(source.load())) }
             }
 
-            pluginProviderGroups.forEach { providerGroup ->
+            // WatchParty: start the providers this profile prefers first (the plugin runtime runs 10 at a time)
+            val preferenceSeriesKey = SourcePreferenceRepository.seriesKeyFromVideoId(videoId, season, episode)
+            pluginProviderGroups
+                .flatMap { group -> group.scrapers.map { scraper -> group to scraper } }
+                .sortedByDescending { (_, scraper) -> SourcePreferenceRepository.providerPriority(scraper.name, preferenceSeriesKey) }
+                .forEach { (providerGroup, scraper) ->
                 val includeScraperNameInSubtitle = false
-                providerGroup.scrapers.forEach { scraper ->
+                run {
                     launch {
                         log.d { "fetch $panelName request=$requestKey plugin=${scraper.name}" }
                         val completion = PluginRepository.executeScraper(

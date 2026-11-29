@@ -2,6 +2,8 @@ package com.nuvio.app.features.streams
 
 enum class StreamAutoPlayMode {
     MANUAL,
+    // WatchParty: learns the providers this profile watches and prefers MP4 (SmartStreamSelector)
+    SMART,
     FIRST_STREAM,
     REGEX_MATCH,
 }
