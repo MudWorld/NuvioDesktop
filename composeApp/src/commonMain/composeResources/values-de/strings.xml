@@ -724,6 +724,8 @@
     <string name="settings_playback_source_scope_installed_addons_only">Nur installierte Addons</string>
     <string name="settings_playback_source_scope_installed_addons_only_description">Nur Streams aus installierten Addons berücksichtigen.</string>
     <string name="settings_playback_stream_selection_mode">Stream-Auswahlmodus</string>
+    <string name="settings_playback_stream_selection_mode_smart">Automatisch (lernt deine Anbieter)</string>
+    <string name="settings_playback_stream_selection_mode_smart_description">Startet selbst den besten Link: den Anbieter, den du bei dieser Serie benutzt hast, sonst deine meistgenutzten Anbieter, MP4 vor HLS. Die Quelle kannst du im Player weiter wechseln.</string>
     <string name="settings_playback_stream_selection_mode_first_stream">Ersten verfügbaren Stream</string>
     <string name="settings_playback_stream_selection_mode_first_stream_description">Den ersten gefundenen Stream automatisch abspielen.</string>
     <string name="settings_playback_stream_selection_mode_manual">Manuell</string>

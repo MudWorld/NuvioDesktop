@@ -38,7 +38,8 @@ import nuvio.composeapp.generated.resources.generic_unknown
 import org.jetbrains.compose.resources.getString
 
 internal const val MAX_CONCURRENT_PLUGINS = 10
-internal const val PLUGIN_TIMEOUT_MS = 60_000L
+// WatchParty: 30 s instead of 60 s, so a hanging provider frees its slot sooner
+internal const val PLUGIN_TIMEOUT_MS = 30_000L
 
 internal object PluginRuntime {
     private val json = Json { ignoreUnknownKeys = true }

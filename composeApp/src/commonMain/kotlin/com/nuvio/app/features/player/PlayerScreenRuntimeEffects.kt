@@ -37,6 +37,8 @@ import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.streams.BingeGroupCacheRepository
 import com.nuvio.app.features.streams.StreamLinkCacheRepository
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.streams.SourcePreferenceRepository
+import com.nuvio.app.features.streams.SmartStreamSelector
 import com.nuvio.app.features.streams.hasLikelyExpiringPlaybackCredentials
 import com.nuvio.app.features.tracking.TrackingScrobbleAction
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
@@ -368,6 +370,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
 
     BindPlayerUiVisibilityEffects()
     BindPlayerMetadataAndSkipEffects()
+    BindSourcePreferenceLearning()
     BindPartyEffects()
 
     DisposableEffect(activeSourceUrl) {
@@ -495,6 +498,35 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
         }
     }
 }
+
+@Composable
+private fun PlayerScreenRuntime.BindSourcePreferenceLearning() {
+    // WatchParty: remember which provider and format really played (20 s of playback), per series and overall,
+    // so SmartStreamSelector picks the same place for the next episode and similar titles.
+    LaunchedEffect(activeSourceIdentityKey, playbackSnapshot.isPlaying) {
+        if (!playbackSnapshot.isPlaying) return@LaunchedEffect
+        val key = activeSourceIdentityKey ?: return@LaunchedEffect
+        delay(20_000L)
+        if (key != activeSourceIdentityKey || key == sourcePreferenceRecordedKey) return@LaunchedEffect
+        sourcePreferenceRecordedKey = key
+        val seriesKey = parentMetaId.takeIf { activeSeasonNumber != null || activeEpisodeNumber != null }
+        SourcePreferenceRepository.recordPlayback(seriesKey, currentStreamForPreferences())
+    }
+    LaunchedEffect(errorMessage) {
+        if (errorMessage == null) return@LaunchedEffect
+        SourcePreferenceRepository.recordFailure(SmartStreamSelector.providerKey(currentStreamForPreferences()))
+    }
+}
+
+private fun PlayerScreenRuntime.currentStreamForPreferences(): StreamItem =
+    activeStream ?: StreamItem(
+        name = activeStreamTitle,
+        description = activeStreamSubtitle,
+        url = activeSourceUrl,
+        addonName = activeProviderName,
+        addonId = activeProviderAddonId.orEmpty(),
+        streamType = activeStreamType,
+    )
 
 @Composable
 private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {

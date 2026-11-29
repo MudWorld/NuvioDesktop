@@ -257,7 +257,28 @@ object StreamsRepository {
             val debridAvailabilityJobs = mutableListOf<Job>()
             var autoSelectTriggered = false
             var timeoutElapsed = false
+            // WatchParty: SMART mode ranks links by what this profile watched before (SmartStreamSelector)
+            val isSmartMode = autoPlayMode == StreamAutoPlayMode.SMART
+            val smartStartMs = epochMs()
+            val smartSeriesKey = parentMetaId?.takeIf { season != null || episode != null }
+            fun smartEvaluation(): StreamAutoPlayEvaluation? {
+                val state = _uiState.value
+                val decision = SmartStreamSelector.decide(
+                    streams = state.groups.flatMap { it.streams },
+                    stillLoading = state.groups.any { it.isLoading },
+                    elapsedMs = epochMs() - smartStartMs,
+                    seriesKey = smartSeriesKey,
+                    bingeGroup = persistedBingeGroup,
+                    debridEnabled = debridSettings.canResolvePlayableLinks,
+                )
+                return when (decision) {
+                    is SmartStreamSelector.Decision.Select -> StreamAutoPlayEvaluation(decision.stream, decision.ranked)
+                    SmartStreamSelector.Decision.Nothing -> StreamAutoPlayEvaluation()
+                    SmartStreamSelector.Decision.Wait -> null
+                }
+            }
             fun evaluateAutoPlay(bingeGroupOnly: Boolean = false): StreamAutoPlayEvaluation =
+                if (isSmartMode) smartEvaluation() ?: StreamAutoPlayEvaluation() else
                 StreamAutoPlaySelector.evaluateAutoPlayStream(
                     streams = _uiState.value.groups.flatMap { it.streams },
                     mode = autoPlayMode,
@@ -290,6 +311,12 @@ object StreamsRepository {
                             autoPlayCandidates = evaluation.readyStreams,
                         )
                     }
+                }
+                // WatchParty: once a link is chosen, stop the remaining provider searches so network and CPU go to
+                // starting the video. The player loads its own list for "change source".
+                if (isSmartMode && evaluation.stream != null) {
+                    val searchJob = coroutineContext[Job]
+                    scope.launch { stopSearch(searchJob) }
                 }
             }
 
@@ -329,6 +356,11 @@ object StreamsRepository {
                             return
                         }
                     }
+                }
+
+                if (isSmartMode) {
+                    smartEvaluation()?.let(::settleAutoPlay)
+                    return
                 }
 
                 val earlyEvaluation = when {
@@ -422,7 +454,15 @@ object StreamsRepository {
 
             updateAutoPlayAfterStreamsChanged()
 
-            val timeoutJob = if (isDirectAutoPlayFlow) {
+            val timeoutJob = if (isDirectAutoPlayFlow && isSmartMode) {
+                // Re-check twice a second: the smart choice depends on how long the search has been running.
+                launch {
+                    while (!autoSelectTriggered) {
+                        delay(500L)
+                        updateAutoPlayAfterStreamsChanged()
+                    }
+                }
+            } else if (isDirectAutoPlayFlow) {
                 val timeoutSeconds = playerSettings.streamAutoPlayTimeoutSeconds
                 val isUnlimitedTimeout = timeoutSeconds == Int.MAX_VALUE
                 // Timeout semantics:
@@ -514,9 +554,14 @@ object StreamsRepository {
                 launch { publishCompletion(StreamLoadCompletion.Addon(source.load())) }
             }
 
-            pluginProviderGroups.forEach { providerGroup ->
+            // WatchParty: start the providers this profile prefers first (the plugin runtime runs 10 at a time)
+            val preferenceSeriesKey = parentMetaId?.takeIf { season != null || episode != null }
+            pluginProviderGroups
+                .flatMap { group -> group.scrapers.map { scraper -> group to scraper } }
+                .sortedByDescending { (_, scraper) -> SourcePreferenceRepository.providerPriority(scraper.name, preferenceSeriesKey) }
+                .forEach { (providerGroup, scraper) ->
                 val includeScraperNameInSubtitle = false
-                providerGroup.scrapers.forEach { scraper ->
+                run {
                     launch {
                         val completion = PluginRepository.executeScraper(
                             scraper = scraper,
@@ -649,6 +694,17 @@ object StreamsRepository {
 
     fun selectFilter(addonId: String?) {
         _uiState.update { it.copy(selectedFilter = addonId) }
+    }
+
+    private fun stopSearch(searchJob: Job?) {
+        if (searchJob == null || activeJob !== searchJob) return
+        searchJob.cancel()
+        _uiState.update { current ->
+            current.copy(
+                isAnyLoading = false,
+                groups = current.groups.map { group -> if (group.isLoading) group.copy(isLoading = false) else group },
+            )
+        }
     }
 
     fun consumeAutoPlay() {
