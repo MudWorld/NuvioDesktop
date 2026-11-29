@@ -98,8 +98,20 @@ suspend fun fetchCatalogPage(
     } else {
         null
     }
+    // WatchParty: names in the TMDB language (German), and for a search also TMDB's German hits first
+    val localized = com.nuvio.app.features.tmdb.LocalizedTitles.localize(parsed.items)
+    val items = if (!search.isNullOrBlank() && (skip ?: 0) == 0) {
+        val tmdbHits = com.nuvio.app.features.tmdb.LocalizedTitles.search(search, type)
+        val addonIds = localized.map { it.id }.toSet()
+        val merged = tmdbHits.map { hit -> localized.firstOrNull { it.id == hit.id } ?: hit } +
+            localized.filter { item -> tmdbHits.none { it.id == item.id } }
+        val limited = if (maxItems != null) merged.take(maxItems) else merged
+        if (addonIds.isEmpty() && limited.isEmpty()) localized else limited
+    } else {
+        localized
+    }
     return CatalogPage(
-        items = parsed.items,
+        items = items,
         rawItemCount = parsed.rawItemCount,
         nextSkip = nextSkip,
     )
