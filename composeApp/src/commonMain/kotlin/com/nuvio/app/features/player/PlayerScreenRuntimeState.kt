@@ -240,6 +240,8 @@ internal class PlayerScreenRuntime(
     var showParentalGuide by mutableStateOf(false)
     var parentalGuideHasShown by mutableStateOf(false)
     var playbackStartedForParentalGuide by mutableStateOf(false)
+    // WatchParty: source already counted by SourcePreferenceRepository for this playback
+    var sourcePreferenceRecordedKey: String? = null
     var nextEpisodeInfo by mutableStateOf<NextEpisodeInfo?>(null)
     var showNextEpisodeCard by mutableStateOf(false)
     var nextEpisodeCardDismissed by mutableStateOf(false)

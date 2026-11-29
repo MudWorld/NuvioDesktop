@@ -16,6 +16,7 @@ import com.nuvio.app.features.streams.StreamAutoPlayMode
 import com.nuvio.app.features.streams.StreamAutoPlaySelector
 import com.nuvio.app.features.streams.StreamAutoPlaySource
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.streams.SmartStreamSelector
 import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.TimeSource
 
 internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
     if (playbackSnapshotKey != activePlaybackKey || playbackSnapshot.isLoading ||
@@ -157,6 +159,66 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             episode = nextVideo.episode,
         )
 
+        suspend fun finish(selectedStream: StreamItem?) {
+            val selected = selectedStream?.let { stream ->
+                when (val result = DirectDebridPlaybackResolver.resolveToPlayableStream(stream, nextVideo.season, nextVideo.episode)) {
+                    is DirectDebridPlayableResult.Success -> result.stream
+                    else -> {
+                        result.toastMessage()?.let { NuvioToastController.show(it) }
+                        PlayerStreamsRepository.loadEpisodeStreams(
+                            type = type,
+                            videoId = nextVideo.id,
+                            season = nextVideo.season,
+                            episode = nextVideo.episode,
+                            forceRefresh = true,
+                        )
+                        null
+                    }
+                }
+            }
+            onSearchingChanged(false)
+            if (selected != null) {
+                onSourceNameChanged((selected.name?.takeIf { it.isNotBlank() } ?: selected.addonName).trim())
+                for (i in 3 downTo 1) {
+                    onCountdownChanged(i)
+                    delay(1000)
+                }
+                onEpisodeStreamSelected(selected, nextVideo)
+                onNextEpisodeCardVisibleChanged(false)
+                onCountdownChanged(null)
+                onSourceNameChanged(null)
+            } else {
+                onManualSelectionRequired(nextVideo)
+                onNextEpisodeCardVisibleChanged(false)
+            }
+        }
+
+        // WatchParty: SMART mode takes the provider used for this series (or the best MP4) as soon as it shows up,
+        // and never waits longer than SmartStreamSelector.MAX_WAIT_MS.
+        if (settings.streamAutoPlayMode == StreamAutoPlayMode.SMART) {
+            val debrid = DebridSettingsRepository.snapshot()
+            val started = TimeSource.Monotonic.markNow()
+            var smartSelected: StreamItem? = null
+            while (true) {
+                val state = PlayerStreamsRepository.episodeStreamsState.value
+                val decision = SmartStreamSelector.decide(
+                    streams = state.groups.flatMap { it.streams },
+                    stillLoading = state.isAnyLoading || state.groups.any { it.isLoading },
+                    elapsedMs = started.elapsedNow().inWholeMilliseconds,
+                    seriesKey = parentMetaId,
+                    bingeGroup = currentStreamBingeGroup,
+                    debridEnabled = debrid.canResolvePlayableLinks,
+                )
+                when (decision) {
+                    is SmartStreamSelector.Decision.Select -> { smartSelected = decision.stream; break }
+                    SmartStreamSelector.Decision.Nothing -> break
+                    SmartStreamSelector.Decision.Wait -> delay(400L)
+                }
+            }
+            finish(smartSelected)
+            return@launch
+        }
+
         if (effectiveMode == StreamAutoPlayMode.MANUAL) {
             onSearchingChanged(false)
             onNextEpisodeCardVisibleChanged(false)
@@ -262,37 +324,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             trySelectStream(allStreams)?.let(::selectStream) ?: finishWithoutSelection()
         }
 
-        val selected = selectedStream?.let { stream ->
-            when (val result = DirectDebridPlaybackResolver.resolveToPlayableStream(stream, nextVideo.season, nextVideo.episode)) {
-                is DirectDebridPlayableResult.Success -> result.stream
-                else -> {
-                    result.toastMessage()?.let { NuvioToastController.show(it) }
-                    PlayerStreamsRepository.loadEpisodeStreams(
-                        type = type,
-                        videoId = nextVideo.id,
-                        season = nextVideo.season,
-                        episode = nextVideo.episode,
-                        forceRefresh = true,
-                    )
-                    null
-                }
-            }
-        }
-        onSearchingChanged(false)
-        if (selected != null) {
-            onSourceNameChanged((selected.name?.takeIf { it.isNotBlank() } ?: selected.addonName).trim())
-            for (i in 3 downTo 1) {
-                onCountdownChanged(i)
-                delay(1000)
-            }
-            onEpisodeStreamSelected(selected, nextVideo)
-            onNextEpisodeCardVisibleChanged(false)
-            onCountdownChanged(null)
-            onSourceNameChanged(null)
-        } else {
-            onManualSelectionRequired(nextVideo)
-            onNextEpisodeCardVisibleChanged(false)
-        }
+        finish(selectedStream)
     }
 }
 

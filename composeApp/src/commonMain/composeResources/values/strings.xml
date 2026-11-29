@@ -1274,6 +1274,8 @@
     <string name="settings_playback_source_scope_installed_addons_only">Installed addons only</string>
     <string name="settings_playback_source_scope_installed_addons_only_description">Auto-play only considers streams coming from your installed addons.</string>
     <string name="settings_playback_stream_selection_mode">Auto Stream Selection</string>
+    <string name="settings_playback_stream_selection_mode_smart">Automatic (learns your providers)</string>
+    <string name="settings_playback_stream_selection_mode_smart_description">Starts the best link by itself: the provider you used for this series, otherwise your most watched providers, MP4 before HLS. You can still switch the source in the player.</string>
     <string name="settings_playback_stream_selection_mode_first_stream">Auto-play first source</string>
     <string name="settings_playback_stream_selection_mode_first_stream_description">Play the first available source automatically.</string>
     <string name="settings_playback_stream_selection_mode_manual">Manual (choose stream)</string>
