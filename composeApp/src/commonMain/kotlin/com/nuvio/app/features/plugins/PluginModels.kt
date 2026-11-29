@@ -3,7 +3,8 @@ package com.nuvio.app.features.plugins
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-internal const val PLUGIN_REPOSITORY_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1_000L
+// WatchParty: 30 minutes instead of 6 hours, so plugin fixes arrive with the next app start
+internal const val PLUGIN_REPOSITORY_REFRESH_INTERVAL_MS = 30 * 60 * 1_000L
 
 internal fun isPluginRepositoryRefreshDue(
     lastUpdatedEpochMs: Long,
