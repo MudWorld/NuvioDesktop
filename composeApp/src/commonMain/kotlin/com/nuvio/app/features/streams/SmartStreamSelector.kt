@@ -32,6 +32,7 @@ object SmartStreamSelector {
     private val hlsPath = Regex("""\.m3u8(\?|#|$)|/hls[0-9]?/|/master\.txt|manifest\.m3u""", RegexOption.IGNORE_CASE)
     private val mp4Word = Regex("""\bmp4\b""", RegexOption.IGNORE_CASE)
     private val hlsWord = Regex("""\bhls\b|m3u8""", RegexOption.IGNORE_CASE)
+    private val laterPart = Regex("""Teil (\d+)/(\d+)""")
 
     fun format(stream: StreamItem): Format {
         if (stream.isTorrentStream) return Format.TORRENT
@@ -88,6 +89,8 @@ object SmartStreamSelector {
             score -= recentFailures(global) * 20
         }
         if (!bingeGroup.isNullOrBlank() && stream.behaviorHints.bingeGroup == bingeGroup) score += 150
+        // an episode split for German TV starts with part 1; later parts follow in the player ("Teil 2/2")
+        laterPart.find(stream.name.orEmpty())?.let { if ((it.groupValues[1].toIntOrNull() ?: 1) > 1) score -= 500 }
         return score
     }
 

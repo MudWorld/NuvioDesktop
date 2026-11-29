@@ -462,6 +462,8 @@ internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
             ))
     if (!isCurrentRequest()) return
     nextEpisodeAutoPlayAutomatic = automatic
+    // WatchParty: an episode split for German TV ("Teil 1/2") goes on with its next part, not the next episode
+    if (continueWithNextSplitPart()) return
 
     scope.launchPlayerNextEpisodeAutoPlay(
         previousJob = nextEpisodeAutoPlayJob,
