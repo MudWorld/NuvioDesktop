@@ -351,3 +351,76 @@ internal fun PlayerScreenRuntime.cancelNextEpisodePreload() {
     nextEpisodePreloadJob = null
     nextEpisodePreloadTriggered = false
 }
+
+// ---- WatchParty: episodes split for German TV ("Teil 1/2", "Teil 2/2" from the Aniworld plugin) ----------------
+
+private val splitPartPattern = Regex("""Teil (\d+)/(\d+)""")
+
+/** "Teil 2/2" when [streamName] is part 1 of 2, null when it is not a split episode or already the last part. */
+internal fun nextSplitPartLabel(streamName: String?): String? {
+    val match = splitPartPattern.find(streamName ?: return null) ?: return null
+    val part = match.groupValues[1].toIntOrNull() ?: return null
+    val total = match.groupValues[2].toIntOrNull() ?: return null
+    return if (part < total) "Teil ${part + 1}/$total" else null
+}
+
+/**
+ * Instead of the next episode, plays the next part of the current one: same episode, the link named [label],
+ * preferably from the same hoster and in the same format as the part that just ended, from the beginning.
+ * Returns false when the current link is not a part with a successor.
+ */
+internal fun PlayerScreenRuntime.continueWithNextSplitPart(): Boolean {
+    val current = activeStream
+    val label = nextSplitPartLabel(current?.name ?: activeStreamTitle) ?: return false
+    val videoId = activeVideoId ?: return false
+    val type = contentType ?: parentMetaType
+    val season = activeSeasonNumber
+    val episodeNumber = activeEpisodeNumber
+    val currentHost = current?.name?.substringAfterLast(" · ")
+    val currentFormat = current?.let(SmartStreamSelector::format)
+    nextEpisodeAutoPlayJob?.cancel()
+    nextEpisodeAutoPlaySearching = true
+    nextEpisodeAutoPlaySourceName = null
+    nextEpisodeAutoPlayCountdown = null
+    nextEpisodeAutoPlayJob = scope.launch {
+        PlayerStreamsRepository.loadSources(type = type, videoId = videoId, season = season, episode = episodeNumber)
+        val started = TimeSource.Monotonic.markNow()
+        var chosen: StreamItem? = null
+        while (started.elapsedNow().inWholeMilliseconds < SmartStreamSelector.MAX_WAIT_MS) {
+            val state = PlayerStreamsRepository.sourceState.value
+            val loading = state.isAnyLoading || state.groups.any { it.isLoading }
+            val candidates = state.groups.flatMap { it.streams }
+                .filter { it.name?.contains(label) == true && it.playableDirectUrl != null }
+            fun rank(s: StreamItem): Int =
+                (if (currentHost != null && s.name?.substringAfterLast(" · ") == currentHost) 2 else 0) +
+                    (if (currentFormat != null && SmartStreamSelector.format(s) == currentFormat) 1 else 0) +
+                    (if (SmartStreamSelector.format(s) == SmartStreamSelector.Format.MP4) 1 else 0)
+            val best = candidates.maxByOrNull(::rank)
+            if (best != null && (!loading || rank(best) >= 3)) { chosen = best; break }
+            if (!loading) break
+            delay(400L)
+        }
+        nextEpisodeAutoPlaySearching = false
+        val part = chosen
+        if (part == null) {
+            showNextEpisodeCard = false
+            openSourcesPanel()
+            return@launch
+        }
+        nextEpisodeAutoPlaySourceName = label
+        for (i in 3 downTo 1) {
+            nextEpisodeAutoPlayCountdown = i
+            delay(1000)
+        }
+        nextEpisodeAutoPlayCountdown = null
+        nextEpisodeAutoPlaySourceName = null
+        showNextEpisodeCard = false
+        switchToSource(part)
+        if (activeStream == part) {
+            // a new part starts at its beginning, not at the position where the previous part ended
+            activeInitialPositionMs = 0L
+            activeInitialProgressFraction = null
+        }
+    }
+    return true
+}
