@@ -566,17 +566,6 @@ fun DownloadTitleCard(
                 ) {
                     DownloadProgressRing(progress = active.ringProgress(), size = 28.dp)
                 }
-            } else if (!first.isEpisode && first.isPlayable && selected == null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Abspielen", tint = Color.White)
-                }
             }
             if (selected != null) {
                 SelectionMark(selected = selected, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp))
@@ -617,14 +606,10 @@ internal fun SelectionMark(selected: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/** Opens a title group: a series opens its downloaded episodes, a finished film plays right away. */
+/** Opens a title group: a series its downloaded episodes, a film its page with information and "Abspielen". */
 internal fun openDownloadGroup(group: List<DownloadItem>) {
     val first = group.first()
-    if (!first.isEpisode && first.isPlayable) {
-        DownloadsNavigation.play?.invoke(first)
-    } else {
-        DownloadsNavigation.open?.invoke(first.parentMetaId, first.title)
-    }
+    DownloadsNavigation.open?.invoke(first.parentMetaId, first.title)
 }
 
 /** Episodes in a group; the parts of a split episode count once. */

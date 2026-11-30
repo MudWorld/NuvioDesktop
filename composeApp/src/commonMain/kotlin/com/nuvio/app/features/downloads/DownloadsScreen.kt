@@ -158,7 +158,6 @@ fun DownloadsScreen(
                         val first = group.first()
                         when {
                             selecting -> toggle(first.parentMetaId)
-                            !first.isEpisode && first.isPlayable -> onOpenDownload(first)
                             else -> onNavigateToShow?.invoke(first.parentMetaId, first.title)
                                 ?: run { selectedShowId = first.parentMetaId }
                         }
@@ -402,7 +401,14 @@ private fun LazyListScope.downloadsShow(
 ) {
     val first = items.firstOrNull() ?: return
 
-    item(key = "hero") { ShowHero(first = first, items = items) }
+    item(key = "hero") { ShowHero(first = first) }
+    item(key = "info") { TitleInfoBlock(first = first, items = items) }
+
+    // a film gets its own page: information and "Abspielen" instead of an episode list
+    if (!first.isEpisode) {
+        item(key = "movie-actions") { MovieActions(item = first, onPlay = { onOpen(first) }) }
+        return
+    }
 
     items(items = items, key = { it.id }) { item ->
         DownloadedEpisodeRow(
@@ -428,14 +434,14 @@ private fun LazyListScope.downloadsShow(
 }
 
 @Composable
-private fun ShowHero(first: DownloadItem, items: List<DownloadItem>) {
+private fun ShowHero(first: DownloadItem) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .padding(bottom = 12.dp)
+            .padding(bottom = 4.dp)
             // fixed height: an aspect ratio larger than the allowed height drew over the first episode
-            .height(260.dp)
+            .height(280.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
@@ -450,10 +456,148 @@ private fun ShowHero(first: DownloadItem, items: List<DownloadItem>) {
                 Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f)),
             ),
         )
-        Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(first.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(items.titleGroupDetail(), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.8f))
+        val logo = DownloadsRepository.logoUri(first)
+        Box(modifier = Modifier.align(Alignment.BottomStart).padding(20.dp)) {
+            if (logo != null) {
+                NuvioAsyncImage(
+                    model = logo,
+                    contentDescription = first.title,
+                    modifier = Modifier.width(320.dp).height(96.dp),
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.BottomStart,
+                )
+            } else {
+                Text(first.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                    color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/**
+ * Year, runtime, age rating, IMDb rating, genres, director and description of the film or series, stored with the
+ * download, so they also show without internet.
+ */
+@Composable
+private fun TitleInfoBlock(first: DownloadItem, items: List<DownloadItem>) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            first.releaseInfo?.let {
+                Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface)
+            }
+            val runtime = first.metaRuntime ?: first.episodeRuntimeMinutes?.takeIf { !first.isEpisode }?.let { "$it Min." }
+            runtime?.let {
+                Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface)
+            }
+            first.ageRating?.let {
+                Text(
+                    it,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            first.imdbRating?.let {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        "IMDb",
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0xFFF5C518))
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Black,
+                        color = Color.Black,
+                    )
+                    Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                        color = Color(0xFFF5C518))
+                }
+            }
+        }
+        if (first.genres.isNotEmpty()) {
+            Text(first.genres.joinToString(" • "), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+        }
+        if (first.director.isNotEmpty()) {
+            Text("Regie: ${first.director.joinToString(", ")}", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        first.showDescription?.let { description ->
+            Text(
+                description,
+                modifier = Modifier.clickable { expanded = !expanded },
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = if (expanded) Int.MAX_VALUE else 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            "${items.titleGroupDetail()} auf diesem Gerät",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** Film page: "Abspielen" (or the download state while it loads) and delete. */
+@Composable
+private fun MovieActions(item: DownloadItem, onPlay: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(
+                onClick = onPlay,
+                modifier = Modifier.weight(1f, fill = false).width(360.dp).height(54.dp),
+                shape = RoundedCornerShape(40.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.onBackground,
+                    contentColor = MaterialTheme.colorScheme.background,
+                ),
+            ) {
+                Icon(
+                    if (item.isPlayable) Icons.Rounded.PlayArrow else Icons.Rounded.Download,
+                    contentDescription = null,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (item.isPlayable) "Abspielen" else "Wird heruntergeladen",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable { DownloadsRepository.cancelDownload(item.id) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Delete, contentDescription = "Download löschen", tint = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        if (item.status != DownloadStatus.Completed) {
+            Text(
+                queueStatusLine(item),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (item.status == DownloadStatus.Failed) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.primary,
+            )
+            if (item.status == DownloadStatus.Downloading && (item.totalBytes ?: 0L) > 0L) {
+                LinearProgressIndicator(progress = { item.progressFraction }, modifier = Modifier.width(360.dp))
+            }
         }
     }
 }
