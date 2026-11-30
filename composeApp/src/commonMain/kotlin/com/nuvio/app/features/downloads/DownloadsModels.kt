@@ -46,6 +46,18 @@ data class DownloadItem(
     val backgroundFileName: String? = null,
     /** "Teil 1/2" when German TV split this episode in two; every part is its own download. */
     val partLabel: String? = null,
+    // WatchParty: information about the film or series, stored so the Downloads pages show it offline
+    val releaseInfo: String? = null,
+    val imdbRating: String? = null,
+    val ageRating: String? = null,
+    val metaRuntime: String? = null,
+    val genres: List<String> = emptyList(),
+    val director: List<String> = emptyList(),
+    val logoFileName: String? = null,
+    /** Found by the one-tap download; a failing source is then replaced by the next best one automatically. */
+    val autoDownload: Boolean = false,
+    /** Hosts already tried for this download (failed ones are skipped when switching source). */
+    val triedHosts: List<String> = emptyList(),
     /** Set once the episode was watched to the end; Smart Downloads removes it later. */
     val watchedAtEpochMs: Long? = null,
     val streamTitle: String,
@@ -108,6 +120,8 @@ data class DownloadItem(
 
 /** WatchParty: what to download when an episode (or film) is downloaded with one tap. */
 data class AutoDownloadRequest(
+    /** Hosts to skip (they failed before). */
+    val excludeHosts: List<String> = emptyList(),
     val contentType: String,
     val videoId: String,
     val parentMetaId: String,

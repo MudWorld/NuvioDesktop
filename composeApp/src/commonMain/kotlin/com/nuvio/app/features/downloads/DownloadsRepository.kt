@@ -164,7 +164,13 @@ object DownloadsRepository {
                     com.nuvio.app.core.ui.NuvioToastController.show("Folge in ${parts.size} Teilen – alle Teile werden geladen")
                 }
                 var result = DownloadEnqueueResult.Started
-                for (stream in parts) result = enqueueFromStream(
+                for (stream in parts) {
+                    val partKey = buildLogicalKey(request.parentMetaId, request.seasonNumber, request.episodeNumber) +
+                        (splitPartLabelPattern.find(stream.name.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+                            ?.takeIf { it > 1 && request.seasonNumber != null }?.let { "|p$it" } ?: "")
+                    // a part that is already on the device stays (only the failed part is loaded again)
+                    if (_uiState.value.items.any { it.logicalContentKey == partKey && it.status == DownloadStatus.Completed }) continue
+                    result = enqueueFromStream(
                     contentType = request.contentType,
                     videoId = request.videoId,
                     parentMetaId = request.parentMetaId,
@@ -178,7 +184,10 @@ object DownloadsRepository {
                     episodeTitle = request.episodeTitle,
                     episodeThumbnail = request.episodeThumbnail,
                     stream = stream,
-                )
+                    autoDownload = true,
+                    triedHosts = (request.excludeHosts + urlHost(stream.playableDirectUrl)).filter { it.isNotBlank() }.distinct(),
+                    )
+                }
                 if (showToasts && result != DownloadEnqueueResult.Started && result != DownloadEnqueueResult.Replaced) {
                     com.nuvio.app.core.ui.NuvioToastController.show(result.toastMessage())
                 }
@@ -186,6 +195,35 @@ object DownloadsRepository {
                 _resolving.update { it - key }
             }
         }
+    }
+
+    /**
+     * WatchParty: a one-tap download whose source failed (three attempts) is searched again without the hosts that
+     * failed, up to four hosts; a part that is already on the device stays.
+     */
+    private fun switchToNextSource(downloadId: String) {
+        val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
+        if (item.status != DownloadStatus.Failed || !item.autoDownload) return
+        val tried = (item.triedHosts + urlHost(item.sourceUrl)).filter { it.isNotBlank() }.distinct()
+        if (tried.size >= 4) return
+        downloadAutomatically(
+            AutoDownloadRequest(
+                excludeHosts = tried,
+                contentType = item.contentType,
+                videoId = item.videoId,
+                parentMetaId = item.parentMetaId,
+                parentMetaType = item.parentMetaType,
+                title = item.title,
+                logo = item.logo,
+                poster = item.poster,
+                background = item.background,
+                seasonNumber = item.seasonNumber,
+                episodeNumber = item.episodeNumber,
+                episodeTitle = item.episodeTitle,
+                episodeThumbnail = item.episodeThumbnail,
+            ),
+            showToasts = false,
+        )
     }
 
     /** Stops a link search that has not found a link yet. */
@@ -202,13 +240,13 @@ object DownloadsRepository {
         val match = splitPartLabelPattern.find(best.name.orEmpty()) ?: return listOf(best)
         val total = match.groupValues[2].toIntOrNull() ?: return listOf(best)
         if (total < 2) return listOf(best)
-        val host = best.name?.substringAfterLast(" · ")
+        val host = urlHost(best.playableDirectUrl)
         val candidates = lastDownloadCandidates
         val parts = (1..total).map { part ->
             val label = "Teil $part/$total"
             if (best.name?.contains(label) == true) best else {
                 val withLabel = candidates.filter { it.name?.contains(label) == true }
-                withLabel.firstOrNull { host != null && it.name?.substringAfterLast(" · ") == host } ?: withLabel.firstOrNull()
+                withLabel.firstOrNull { urlHost(it.playableDirectUrl) == host } ?: withLabel.firstOrNull()
             }
         }
         return parts.filterNotNull()
@@ -236,9 +274,10 @@ object DownloadsRepository {
                     .filter { it.playableDirectUrl?.isSupportedDownloadUrl() == true }
                 val ranked = selector.rank(downloadable, seriesKey)
                     .filter { selector.format(it) != com.nuvio.app.features.streams.SmartStreamSelector.Format.HLS }
+                    .filter { urlHost(it.playableDirectUrl) !in request.excludeHosts }
                 if (ranked.isNotEmpty() && (!loading || attempt >= 40)) {
                     lastDownloadCandidates = ranked
-                    return ranked.first()
+                    return DownloadSpeedTest.pickFastest(ranked)
                 }
                 if (!loading && attempt > 10) return null
                 if (_resolving.value.none { it.value == request }) return null
@@ -368,6 +407,8 @@ object DownloadsRepository {
         episodeTitle: String?,
         episodeThumbnail: String?,
         stream: StreamItem,
+        autoDownload: Boolean = false,
+        triedHosts: List<String> = emptyList(),
     ): DownloadEnqueueResult {
         ensureLoaded()
 
@@ -440,6 +481,14 @@ object DownloadsRepository {
             episodeRuntimeMinutes = cachedVideo?.runtime,
             showDescription = cachedMeta?.description?.takeIf { it.isNotBlank() },
             partLabel = partLabel,
+            releaseInfo = cachedMeta?.releaseInfo?.takeIf { it.isNotBlank() },
+            imdbRating = cachedMeta?.imdbRating?.takeIf { it.isNotBlank() },
+            ageRating = cachedMeta?.ageRating?.takeIf { it.isNotBlank() },
+            metaRuntime = cachedMeta?.runtime?.takeIf { it.isNotBlank() },
+            genres = cachedMeta?.genres.orEmpty().take(4),
+            director = cachedMeta?.director.orEmpty().take(2),
+            autoDownload = autoDownload,
+            triedHosts = triedHosts,
             streamTitle = stream.streamLabel,
             streamSubtitle = stream.streamSubtitle,
             providerName = stream.addonName,
@@ -637,6 +686,14 @@ object DownloadsRepository {
         if (item.isEpisode) {
             fetch(item.episodeThumbnail ?: item.background, "thumb") { current, name -> current.copy(thumbnailFileName = name) }
         }
+        val existingLogo = _uiState.value.items.firstOrNull {
+            it.parentMetaId == item.parentMetaId && it.id != item.id && it.logoFileName != null
+        }?.logoFileName
+        if (existingLogo != null) {
+            mutateItem(item.id) { it.copy(logoFileName = existingLogo) }
+        } else {
+            fetch(item.logo, "logo") { current, name -> current.copy(logoFileName = name) }
+        }
         val existingBackground = _uiState.value.items.firstOrNull {
             it.parentMetaId == item.parentMetaId && it.id != item.id && it.backgroundFileName != null
         }?.backgroundFileName
@@ -648,6 +705,14 @@ object DownloadsRepository {
             }
         }
     }
+
+    /** Title logo of a series or film, stored with the download (works offline); null when there is none. */
+    fun logoUri(item: DownloadItem): String? =
+        item.logoFileName?.let { DownloadsPlatformDownloader.resolveLocalFileUri(null, it) }
+            ?: _uiState.value.items.firstNotNullOfOrNull { other ->
+                other.logoFileName?.takeIf { other.parentMetaId == item.parentMetaId }
+                    ?.let { DownloadsPlatformDownloader.resolveLocalFileUri(null, it) }
+            }
 
     /** Landscape picture of a series or film for the Downloads pages, stored with the download (works offline). */
     fun backgroundUri(item: DownloadItem): String? =
@@ -664,6 +729,9 @@ object DownloadsRepository {
             DownloadsPlatformDownloader.resolveLocalFileUri(null, name)?.let(DownloadsPlatformDownloader::removeFile)
         }
         item.thumbnailFileName?.let { name ->
+            DownloadsPlatformDownloader.resolveLocalFileUri(null, name)?.let(DownloadsPlatformDownloader::removeFile)
+        }
+        item.logoFileName?.takeIf { name -> others.none { it.logoFileName == name } }?.let { name ->
             DownloadsPlatformDownloader.resolveLocalFileUri(null, name)?.let(DownloadsPlatformDownloader::removeFile)
         }
         item.backgroundFileName?.takeIf { name -> others.none { it.backgroundFileName == name } }?.let { name ->
@@ -762,6 +830,7 @@ object DownloadsRepository {
                     }
                 }
                 pumpQueue()
+                switchToNextSource(item.id)
             },
             onPaused = {
                 activeHandles.remove(item.id)
@@ -979,3 +1048,7 @@ private fun String.isSupportedDownloadUrl(): Boolean {
     if (normalized.endsWith(".torrent") || normalized.contains(".torrent?")) return false
     return normalized.startsWith("http://") || normalized.startsWith("https://")
 }
+
+/** Host of a link ("delivery-node-7.voe.sx"), empty when there is none. */
+internal fun urlHost(url: String?): String =
+    url?.substringAfter("://", "")?.substringBefore('/')?.substringBefore('?')?.substringBefore(':')?.lowercase().orEmpty()
