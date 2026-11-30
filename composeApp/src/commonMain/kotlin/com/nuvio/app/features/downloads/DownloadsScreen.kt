@@ -434,8 +434,8 @@ private fun ShowHero(first: DownloadItem, items: List<DownloadItem>) {
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .padding(bottom = 12.dp)
-            .heightIn(max = 300.dp)
-            .aspectRatio(21f / 9f)
+            // fixed height: an aspect ratio larger than the allowed height drew over the first episode
+            .height(260.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
