@@ -34,6 +34,14 @@ data class DownloadItem(
     val episodeNumber: Int? = null,
     val episodeTitle: String? = null,
     val episodeThumbnail: String? = null,
+    // WatchParty: kept with the download so the Downloads screen also works offline (Netflix-style)
+    val episodeOverview: String? = null,
+    val episodeRuntimeMinutes: Int? = null,
+    val showDescription: String? = null,
+    val posterFileName: String? = null,
+    val thumbnailFileName: String? = null,
+    /** Set once the episode was watched to the end; Smart Downloads removes it later. */
+    val watchedAtEpochMs: Long? = null,
     val streamTitle: String,
     val streamSubtitle: String? = null,
     val providerName: String,

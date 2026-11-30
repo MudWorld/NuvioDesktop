@@ -250,6 +250,14 @@ internal fun MainAppContent(
                 onLocalPop = if (posterNavigationEnabled) posterNavigation::clear else null,
             )
         }
+        // WatchParty: the Home "Deine Downloads" row opens the downloads pages
+        com.nuvio.app.features.downloads.DownloadsNavigation.open = { showId, title ->
+            if (showId == null) {
+                navController.navigate(DownloadsRoute(title))
+            } else {
+                navController.navigate(DownloadShowRoute(showId, title))
+            }
+        }
         val appUpdaterController = rememberAppUpdaterController()
         val hapticFeedback = LocalHapticFeedback.current
         val focusManager = LocalFocusManager.current

@@ -3,6 +3,7 @@ package com.nuvio.app.features.downloads
 import com.nuvio.app.features.player.addonSubtitleRequests
 import com.nuvio.app.features.streams.StreamItem
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,12 +25,84 @@ object DownloadsRepository {
     val hasUnseenCompleted: StateFlow<Boolean> = _hasUnseenCompleted.asStateFlow()
 
     private val activeHandles = mutableMapOf<String, DownloadsTaskHandle>()
+    private val smartScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+    private const val SmartDownloadsKey = "watchparty_smart_downloads"
+    private val _smartDownloads = MutableStateFlow(true)
+    /** Netflix-style Smart Downloads: a watched episode is removed and the next one is downloaded. On by default. */
+    val smartDownloads: StateFlow<Boolean> = _smartDownloads.asStateFlow()
     private var hasLoaded = false
     private var nextDownloadOrdinal = 0L
 
     fun ensureLoaded() {
         if (hasLoaded) return
         loadFromDisk()
+        _smartDownloads.value = runCatching {
+            com.nuvio.app.features.streams.StreamLinkCacheStorage.loadEntry(SmartDownloadsKey)
+        }.getOrNull() != "0"
+        removeWatchedDownloads()
+    }
+
+    fun setSmartDownloads(enabled: Boolean) {
+        _smartDownloads.value = enabled
+        runCatching {
+            com.nuvio.app.features.streams.StreamLinkCacheStorage.saveEntry(SmartDownloadsKey, if (enabled) "1" else "0")
+        }
+    }
+
+    /** Smart Downloads: removes downloads that were watched to the end (not the one playing right now). */
+    fun removeWatchedDownloads(exceptVideoId: String? = null) {
+        if (!_smartDownloads.value) return
+        _uiState.value.items
+            .filter { it.watchedAtEpochMs != null && it.status == DownloadStatus.Completed && it.videoId != exceptVideoId }
+            .forEach { cancelDownload(it.id) }
+    }
+
+    /**
+     * Smart Downloads, called by the player when a downloaded episode was watched to the end: marks it for removal
+     * and downloads the next episode (best downloadable link by the learned provider preference, MP4 only).
+     */
+    fun onDownloadedEpisodeWatched(item: DownloadItem, next: com.nuvio.app.features.details.MetaVideo?) {
+        ensureLoaded()
+        if (item.watchedAtEpochMs == null) mutateItem(item.id) { it.copy(watchedAtEpochMs = DownloadsClock.nowEpochMs()) }
+        if (!_smartDownloads.value || next == null || next.season == null || next.episode == null) return
+        val alreadyThere = _uiState.value.items.any {
+            it.parentMetaId == item.parentMetaId && it.seasonNumber == next.season && it.episodeNumber == next.episode
+        }
+        if (alreadyThere) return
+        smartScope.launch {
+            val type = item.contentType
+            com.nuvio.app.features.player.PlayerStreamsRepository.loadEpisodeStreams(
+                type = type, videoId = next.id, season = next.season, episode = next.episode,
+            )
+            var chosen: StreamItem? = null
+            for (attempt in 0 until 120) {
+                val state = com.nuvio.app.features.player.PlayerStreamsRepository.episodeStreamsState.value
+                val loading = state.isAnyLoading || state.groups.any { it.isLoading }
+                val downloadable = state.groups.flatMap { it.streams }
+                    .filter { it.playableDirectUrl?.isSupportedDownloadUrl() == true }
+                val ranked = com.nuvio.app.features.streams.SmartStreamSelector.rank(downloadable, item.parentMetaId)
+                    .filter { com.nuvio.app.features.streams.SmartStreamSelector.format(it) != com.nuvio.app.features.streams.SmartStreamSelector.Format.HLS }
+                if (ranked.isNotEmpty() && (!loading || attempt >= 20)) { chosen = ranked.first(); break }
+                if (!loading && attempt > 4) break
+                kotlinx.coroutines.delay(500L)
+            }
+            val stream = chosen ?: return@launch
+            enqueueFromStream(
+                contentType = type,
+                videoId = next.id,
+                parentMetaId = item.parentMetaId,
+                parentMetaType = item.parentMetaType,
+                title = item.title,
+                logo = item.logo,
+                poster = item.poster,
+                background = item.background,
+                seasonNumber = next.season,
+                episodeNumber = next.episode,
+                episodeTitle = next.title,
+                episodeThumbnail = next.thumbnail,
+                stream = stream,
+            )
+        }
     }
 
     fun onProfileChanged() {
@@ -156,6 +229,12 @@ object DownloadsRepository {
         }
 
         val downloadId = nextDownloadId(now)
+        // WatchParty: episode text and runtime from the details already loaded, kept for offline viewing
+        val cachedMeta = runCatching {
+            com.nuvio.app.features.details.MetaDetailsRepository.peek(parentMetaType, parentMetaId)
+        }.getOrNull()
+        val cachedVideo = cachedMeta?.videos?.firstOrNull { it.id == videoId }
+            ?: cachedMeta?.videos?.firstOrNull { it.season == seasonNumber && it.episode == episodeNumber && seasonNumber != null }
         val fileName = buildFileName(
             title = title,
             seasonNumber = seasonNumber,
@@ -179,7 +258,10 @@ object DownloadsRepository {
             seasonNumber = seasonNumber,
             episodeNumber = episodeNumber,
             episodeTitle = episodeTitle,
-            episodeThumbnail = episodeThumbnail,
+            episodeThumbnail = episodeThumbnail ?: cachedVideo?.thumbnail,
+            episodeOverview = cachedVideo?.overview?.takeIf { it.isNotBlank() },
+            episodeRuntimeMinutes = cachedVideo?.runtime,
+            showDescription = cachedMeta?.description?.takeIf { it.isNotBlank() },
             streamTitle = stream.streamLabel,
             streamSubtitle = stream.streamSubtitle,
             providerName = stream.addonName,
@@ -203,6 +285,7 @@ object DownloadsRepository {
         publish(currentItems)
         persist()
         startDownload(item)
+        downloadArtwork(item)
 
         return if (replacedExisting) {
             DownloadEnqueueResult.Replaced
@@ -272,9 +355,78 @@ object DownloadsRepository {
         activeHandles.remove(downloadId)?.cancel()
         DownloadsPlatformDownloader.removeFile(playableLocalFileUri(item) ?: item.localFileUri)
         DownloadsPlatformDownloader.removePartialFile(item.fileName)
+        removeArtwork(item)
 
         publish(_uiState.value.items.filterNot { it.id == downloadId })
         persist()
+    }
+
+    /** Removes every download of a series (or a film) at once. */
+    fun deleteShow(parentMetaId: String) {
+        ensureLoaded()
+        _uiState.value.items.filter { it.parentMetaId == parentMetaId }.forEach { cancelDownload(it.id) }
+    }
+
+    /** Removes all downloads. */
+    fun deleteAll() {
+        ensureLoaded()
+        _uiState.value.items.map { it.id }.forEach(::cancelDownload)
+    }
+
+    /** Poster for the Downloads screen: the copy stored with the download when there is one (works offline). */
+    fun posterUri(item: DownloadItem): String? =
+        item.posterFileName?.let { DownloadsPlatformDownloader.resolveLocalFileUri(null, it) } ?: item.poster ?: item.background
+
+    /** Episode still for the Downloads screen, stored with the download when there is one. */
+    fun thumbnailUri(item: DownloadItem): String? =
+        item.thumbnailFileName?.let { DownloadsPlatformDownloader.resolveLocalFileUri(null, it) }
+            ?: item.episodeThumbnail ?: item.background ?: item.poster
+
+    // WatchParty: the poster and the episode still are saved next to the video, so the Downloads screen shows
+    // them without internet. Same transfer code as the video, small files.
+    private fun downloadArtwork(item: DownloadItem) {
+        fun fetch(url: String?, suffix: String, apply: (DownloadItem, String) -> DownloadItem) {
+            val source = url?.trim()?.takeIf { it.startsWith("http") } ?: return
+            val fileName = "${item.id}-$suffix.jpg"
+            DownloadsPlatformDownloader.start(
+                request = DownloadPlatformRequest(
+                    item.copy(
+                        id = "${item.id}-$suffix",
+                        sourceUrl = source,
+                        sourceHeaders = emptyMap(),
+                        sourceResponseHeaders = emptyMap(),
+                        subtitleRequests = emptyList(),
+                        sourceSubtitles = emptyList(),
+                        fileName = fileName,
+                    ),
+                ),
+                onProgress = { _, _ -> },
+                onSuccess = { _, _ -> mutateItem(item.id) { current -> apply(current, fileName) } },
+                onFailure = { },
+                onPaused = { },
+            )
+        }
+        val existingPoster = _uiState.value.items.firstOrNull {
+            it.parentMetaId == item.parentMetaId && it.id != item.id && it.posterFileName != null
+        }?.posterFileName
+        if (existingPoster != null) {
+            mutateItem(item.id) { it.copy(posterFileName = existingPoster) }
+        } else {
+            fetch(item.poster ?: item.background, "poster") { current, name -> current.copy(posterFileName = name) }
+        }
+        if (item.isEpisode) {
+            fetch(item.episodeThumbnail ?: item.background, "thumb") { current, name -> current.copy(thumbnailFileName = name) }
+        }
+    }
+
+    private fun removeArtwork(item: DownloadItem) {
+        val others = _uiState.value.items.filter { it.id != item.id }
+        item.posterFileName?.takeIf { name -> others.none { it.posterFileName == name } }?.let { name ->
+            DownloadsPlatformDownloader.resolveLocalFileUri(null, name)?.let(DownloadsPlatformDownloader::removeFile)
+        }
+        item.thumbnailFileName?.let { name ->
+            DownloadsPlatformDownloader.resolveLocalFileUri(null, name)?.let(DownloadsPlatformDownloader::removeFile)
+        }
     }
 
     private fun loadFromDisk() {
