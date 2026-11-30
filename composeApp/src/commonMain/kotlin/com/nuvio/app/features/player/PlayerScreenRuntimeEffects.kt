@@ -519,6 +519,18 @@ private fun PlayerScreenRuntime.BindSourcePreferenceLearning() {
         if (errorMessage == null) return@LaunchedEffect
         SourcePreferenceRepository.recordFailure(SmartStreamSelector.providerKey(currentStreamForPreferences()))
     }
+    // WatchParty: Smart Downloads — a downloaded episode watched to 90 % is marked as watched and the next one is
+    // downloaded in the background (the watched one is removed later, never while it plays).
+    val watchedEnough = playbackSnapshot.durationMs > 0L &&
+        playbackSnapshot.positionMs >= playbackSnapshot.durationMs * 9 / 10
+    LaunchedEffect(activeVideoId, watchedEnough) {
+        if (!watchedEnough) return@LaunchedEffect
+        if (activeSourceUrl.orEmpty().startsWith("http")) return@LaunchedEffect
+        val download = com.nuvio.app.features.downloads.DownloadsRepository
+            .findPlayableDownloadByVideoId(activeVideoId) ?: return@LaunchedEffect
+        val next = nextEpisodeInfo?.let { info -> playerMetaVideos.firstOrNull { it.id == info.videoId } }
+        com.nuvio.app.features.downloads.DownloadsRepository.onDownloadedEpisodeWatched(download, next)
+    }
 }
 
 private fun PlayerScreenRuntime.currentStreamForPreferences(): StreamItem =
