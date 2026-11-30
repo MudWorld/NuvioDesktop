@@ -1243,6 +1243,13 @@ private fun LazyListScope.homeContinueWatchingSections(
     onItemLongPress: ((ContinueWatchingItem) -> Unit)?,
     disintegrationRequest: DisintegrationRequest<String>?,
 ) {
+    // WatchParty: "Deine Downloads" (Netflix-style), only shown when something is downloaded
+    item(key = "home_watchparty_downloads", contentType = "downloads") {
+        com.nuvio.app.features.downloads.HomeDownloadsRow(
+            modifier = Modifier.padding(bottom = 12.dp),
+            sectionPadding = sectionPadding,
+        )
+    }
     if (!preferences.isVisible) return
 
     if (continueWatchingItems.isNotEmpty()) {
