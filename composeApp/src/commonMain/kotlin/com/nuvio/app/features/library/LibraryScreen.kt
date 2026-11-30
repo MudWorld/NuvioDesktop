@@ -159,6 +159,25 @@ fun LibraryScreen(
             .takeUnless { it == LibraryViewMode.Servers && !hasServers }
             ?: LibraryViewMode.Saved
     }
+    val downloadsUiState by remember {
+        com.nuvio.app.features.downloads.DownloadsRepository.ensureLoaded()
+        com.nuvio.app.features.downloads.DownloadsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val downloadGroups = remember(downloadsUiState.items) {
+        downloadsUiState.items
+            .filter { it.status != com.nuvio.app.features.downloads.DownloadStatus.Failed }
+            .groupBy { it.parentMetaId }
+            .values
+            .sortedByDescending { group -> group.maxOf { it.createdAtEpochMs } }
+    }
+    // WatchParty: without internet the Library opens on the downloads
+    var offlineDownloadsShown by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(networkStatusUiState.isOfflineLike, downloadGroups.isNotEmpty()) {
+        if (networkStatusUiState.isOfflineLike && downloadGroups.isNotEmpty() && !offlineDownloadsShown) {
+            offlineDownloadsShown = true
+            sourceModeName = LibraryViewMode.Downloads.name
+        }
+    }
     var serverShelves by remember { mutableStateOf<List<LibraryServerShelf>?>(null) }
     var serverShelvesRequest by remember { mutableStateOf(0) }
     var selectedProviderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -396,7 +415,12 @@ fun LibraryScreen(
                 }
             }
 
-            if (sourceMode == LibraryViewMode.Cloud) {
+            if (sourceMode == LibraryViewMode.Downloads) {
+                libraryDownloadsContent(
+                    groups = downloadGroups,
+                    onOpenAll = onDownloadsClick,
+                )
+            } else if (sourceMode == LibraryViewMode.Cloud) {
                 cloudLibraryContent(
                     uiState = cloudUiState,
                     selectedProviderId = selectedProviderId,
@@ -543,6 +567,30 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+}
+
+private fun LazyListScope.libraryDownloadsContent(
+    groups: List<List<com.nuvio.app.features.downloads.DownloadItem>>,
+    onOpenAll: (() -> Unit)?,
+) {
+    if (groups.isEmpty()) {
+        item(key = "library-downloads-empty") {
+            HomeEmptyStateCard(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                title = "Noch keine Downloads",
+                message = "Halte eine Folge gedrückt und tippe auf „Herunterladen“. Heruntergeladene Serien und " +
+                    "Filme erscheinen hier und lassen sich auch ohne Internet abspielen.",
+            )
+        }
+        return
+    }
+    item(key = "library-downloads-grid") {
+        com.nuvio.app.features.downloads.LibraryDownloadsGrid(
+            groups = groups,
+            onOpenAll = onOpenAll,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
     }
 }
 
@@ -760,6 +808,11 @@ private fun LibrarySourceSwitch(
             label = stringResource(Res.string.library_source_saved),
             selected = selectedMode == LibraryViewMode.Saved,
             onClick = { onModeSelected(LibraryViewMode.Saved) },
+        )
+        LibraryChip(
+            label = "Downloads",
+            selected = selectedMode == LibraryViewMode.Downloads,
+            onClick = { onModeSelected(LibraryViewMode.Downloads) },
         )
         LibraryChip(
             label = stringResource(Res.string.library_source_cloud),
@@ -1235,6 +1288,8 @@ private fun CloudLibrarySkeletonRow(
 
 private enum class LibraryViewMode {
     Saved,
+    /** WatchParty: everything downloaded on this device, works offline. */
+    Downloads,
     Cloud,
     Servers,
 }

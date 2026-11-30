@@ -38,6 +38,11 @@ import platform.Foundation.NSURLSessionTask
 import platform.Foundation.setHTTPMethod
 import platform.Foundation.setValue
 import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationDidEnterBackgroundNotification
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.UIKit.UIBackgroundTaskIdentifier
+import platform.UIKit.UIBackgroundTaskInvalid
+import platform.Foundation.NSNotificationCenter
 import platform.Foundation.timeIntervalSince1970
 import platform.darwin.NSObject
 import platform.posix.FILE
@@ -60,8 +65,49 @@ fun handleDownloadsBackgroundEvents(
     backgroundSessionCompletionHandlers[identifier] = completionHandler
 }
 
+/**
+ * WatchParty: when the app goes to the background, iOS keeps it running for a while (background task) so the
+ * running download can go on; when that time is up the download goes back to the queue. Coming back to the
+ * app continues the queue where it stopped (the partial file is resumed with a Range request).
+ */
 fun pauseDownloadsForAppBackground() {
-    DownloadsRepository.pauseActiveDownloads()
+    keepDownloadsRunningInBackground()
+}
+
+private var downloadsBackgroundTask: UIBackgroundTaskIdentifier = UIBackgroundTaskInvalid
+private var downloadsLifecycleObserversInstalled = false
+
+fun installDownloadsLifecycleObservers() {
+    if (downloadsLifecycleObserversInstalled) return
+    downloadsLifecycleObserversInstalled = true
+    val center = NSNotificationCenter.defaultCenter
+    center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ ->
+        keepDownloadsRunningInBackground()
+    }
+    center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ ->
+        resumeDownloadsForAppForeground()
+    }
+}
+
+fun resumeDownloadsForAppForeground() {
+    endDownloadsBackgroundTask()
+    DownloadsRepository.resumeQueue()
+}
+
+private fun keepDownloadsRunningInBackground() {
+    if (!DownloadsRepository.hasRunningDownload()) return
+    if (downloadsBackgroundTask != UIBackgroundTaskInvalid) return
+    downloadsBackgroundTask = UIApplication.sharedApplication.beginBackgroundTaskWithName("WatchPartyDownloads") {
+        DownloadsRepository.requeueActiveDownloads()
+        endDownloadsBackgroundTask()
+    }
+}
+
+private fun endDownloadsBackgroundTask() {
+    val task = downloadsBackgroundTask
+    if (task == UIBackgroundTaskInvalid) return
+    downloadsBackgroundTask = UIBackgroundTaskInvalid
+    UIApplication.sharedApplication.endBackgroundTask(task)
 }
 
 @OptIn(ExperimentalForeignApi::class)

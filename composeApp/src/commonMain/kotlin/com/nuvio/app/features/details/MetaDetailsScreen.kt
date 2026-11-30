@@ -35,6 +35,10 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Downloading
+import com.nuvio.app.features.details.components.EpisodeDownloadState
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -1750,6 +1754,19 @@ fun MetaDetailsScreen(
                                 onPlayManually = {
                                     onEpisodeManualPlayClick(selectedEpisode)
                                 },
+                                downloadState = episodeDownloadState(meta.id, selectedEpisode),
+                                onDownload = { downloadEpisode(meta, selectedEpisode) },
+                                onDeleteDownload = {
+                                    com.nuvio.app.features.downloads.DownloadsRepository.downloadFor(
+                                        parentMetaId = meta.id,
+                                        seasonNumber = selectedEpisode.season,
+                                        episodeNumber = selectedEpisode.episode,
+                                        videoId = selectedEpisode.id,
+                                    )?.let { com.nuvio.app.features.downloads.DownloadsRepository.cancelDownload(it.id) }
+                                },
+                                onShowDownloads = {
+                                    com.nuvio.app.features.downloads.DownloadsNavigation.open?.invoke(meta.id, meta.name)
+                                },
                             )
                         }
 
@@ -2014,6 +2031,7 @@ fun MetaDetailsScreen(
             val seasonLabel = selectedEpisode.season?.let {
                 stringResource(Res.string.episodes_season, it)
             } ?: stringResource(Res.string.episodes_specials)
+            val zoomDownloadState = episodeDownloadState(meta.id, selectedEpisode)
             NuvioPosterZoomActionOverlay(
                 imageUrl = zoomAnchor.imageUrl ?: selectedEpisode.thumbnail ?: meta.background ?: meta.poster,
                 title = selectedEpisode.title,
@@ -2111,6 +2129,39 @@ fun MetaDetailsScreen(
                             ),
                         )
                     }
+                    // WatchParty: download right below "Manuell abspielen"
+                    when (zoomDownloadState) {
+                        EpisodeDownloadState.None -> add(
+                            PosterZoomOverlayAction(
+                                icon = Icons.Rounded.Download,
+                                label = "Herunterladen",
+                                onSelected = { downloadEpisode(meta, selectedEpisode) },
+                            ),
+                        )
+                        EpisodeDownloadState.InProgress -> add(
+                            PosterZoomOverlayAction(
+                                icon = Icons.Rounded.Downloading,
+                                label = "Wird heruntergeladen",
+                                onSelected = {
+                                    com.nuvio.app.features.downloads.DownloadsNavigation.open?.invoke(meta.id, meta.name)
+                                },
+                            ),
+                        )
+                        EpisodeDownloadState.Completed -> add(
+                            PosterZoomOverlayAction(
+                                icon = Icons.Rounded.Delete,
+                                label = "Download löschen",
+                                onSelected = {
+                                    com.nuvio.app.features.downloads.DownloadsRepository.downloadFor(
+                                        parentMetaId = meta.id,
+                                        seasonNumber = selectedEpisode.season,
+                                        episodeNumber = selectedEpisode.episode,
+                                        videoId = selectedEpisode.id,
+                                    )?.let { com.nuvio.app.features.downloads.DownloadsRepository.cancelDownload(it.id) }
+                                },
+                            ),
+                        )
+                    }
                 },
                 hazeState = episodeOverlayHazeState,
                 onDismissed = {
@@ -2120,6 +2171,51 @@ fun MetaDetailsScreen(
             )
         }
     }
+}
+
+/** WatchParty: download state of one episode for its long-press menu. */
+@Composable
+private fun episodeDownloadState(parentMetaId: String, episode: MetaVideo): EpisodeDownloadState {
+    val downloads by remember {
+        com.nuvio.app.features.downloads.DownloadsRepository.ensureLoaded()
+        com.nuvio.app.features.downloads.DownloadsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val resolving by com.nuvio.app.features.downloads.DownloadsRepository.resolving.collectAsStateWithLifecycle()
+    val key = com.nuvio.app.features.downloads.DownloadsRepository.logicalKeyFor(parentMetaId, episode.season, episode.episode)
+    val item = downloads.items.firstOrNull { it.logicalContentKey == key }
+        ?: downloads.items.firstOrNull { it.videoId == episode.id && episode.id.isNotBlank() }
+    return when {
+        key in resolving -> EpisodeDownloadState.InProgress
+        item == null || item.status == com.nuvio.app.features.downloads.DownloadStatus.Failed -> EpisodeDownloadState.None
+        item.status == com.nuvio.app.features.downloads.DownloadStatus.Completed -> EpisodeDownloadState.Completed
+        else -> EpisodeDownloadState.InProgress
+    }
+}
+
+/** WatchParty: one-tap download of an episode; the best MP4 link is found automatically. */
+private fun downloadEpisode(meta: MetaDetails, video: MetaVideo) {
+    val playbackVideoId = buildPlaybackVideoId(
+        parentMetaId = meta.id,
+        seasonNumber = video.season,
+        episodeNumber = video.episode,
+        fallbackVideoId = video.id,
+    )
+    com.nuvio.app.features.downloads.DownloadsRepository.downloadAutomatically(
+        com.nuvio.app.features.downloads.AutoDownloadRequest(
+            contentType = meta.type,
+            videoId = video.id.takeIf { it.isNotBlank() } ?: playbackVideoId,
+            parentMetaId = meta.id,
+            parentMetaType = meta.type,
+            title = meta.name,
+            logo = meta.logo,
+            poster = meta.poster,
+            background = meta.background,
+            seasonNumber = video.season,
+            episodeNumber = video.episode,
+            episodeTitle = video.title,
+            episodeThumbnail = video.thumbnail,
+        ),
+    )
 }
 
 private fun MetaDetails.isSeriesLikeForEpisodeRatings(): Boolean {
