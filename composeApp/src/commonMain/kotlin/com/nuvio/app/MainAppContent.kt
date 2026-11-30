@@ -2229,7 +2229,9 @@ internal fun MainAppContent(
 
             // WatchParty: Netflix-style download ring top right while something downloads or waits in the queue
             if (currentRoute !is PlayerRoute && currentRoute !is StreamRoute && currentRoute !is PartyRoute &&
-                currentRoute !is DownloadsRoute && currentRoute !is DownloadShowRoute
+                currentRoute !is DownloadsRoute && currentRoute !is DownloadShowRoute &&
+                // on the tabs only Home has a free top right corner (Library, Search, Settings have buttons there)
+                (currentRoute !is TabsRoute || selectedTab == AppScreenTab.Home)
             ) {
                 com.nuvio.app.features.downloads.DownloadsQueueButton(
                     modifier = Modifier
