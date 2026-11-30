@@ -252,6 +252,7 @@ fun DetailSeriesContent(
                                 )
                                 EpisodeListCard(
                                     video = episode,
+                                    parentMetaId = meta.id,
                                     fallbackImage = meta.background ?: meta.poster,
                                     progressEntry = progressByVideoId[episodeVideoId],
                                     imdbRating = episode.seasonEpisodeKey()?.let { episodeRatings[it] } ?: episode.rating,
@@ -337,6 +338,7 @@ internal fun DetailSeriesListEpisode(
         )
         EpisodeListCard(
             video = episode,
+            parentMetaId = meta.id,
             fallbackImage = meta.background ?: meta.poster,
             progressEntry = progressByVideoId[episodeVideoId],
             imdbRating = episode.seasonEpisodeKey()?.let { episodeRatings[it] } ?: episode.rating,
@@ -767,6 +769,7 @@ private fun EpisodeHorizontalRow(
             )
             EpisodeHorizontalCard(
                 video = episode,
+                parentMetaId = parentMetaId,
                 fallbackImage = fallbackImage,
                 progressEntry = progressByVideoId[episodeVideoId],
                 imdbRating = episode.seasonEpisodeKey()?.let { episodeRatings[it] } ?: episode.rating,
@@ -791,6 +794,7 @@ private fun EpisodeHorizontalRow(
 @Composable
 private fun EpisodeHorizontalCard(
     video: MetaVideo,
+    parentMetaId: String,
     fallbackImage: String?,
     progressEntry: WatchProgressEntry?,
     imdbRating: Double?,
@@ -864,12 +868,22 @@ private fun EpisodeHorizontalCard(
                 ),
         )
 
-        NuvioAnimatedWatchedBadge(
-            isVisible = isWatched,
+        // WatchParty: download ring / downloaded sign top right, next to the watched badge
+        Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(metrics.contentPadding),
-        )
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            com.nuvio.app.features.downloads.EpisodeDownloadBadge(
+                parentMetaId = parentMetaId,
+                seasonNumber = video.season,
+                episodeNumber = video.episode,
+                videoId = video.id,
+            )
+            NuvioAnimatedWatchedBadge(isVisible = isWatched)
+        }
 
         Column(
             modifier = Modifier
@@ -1178,6 +1192,7 @@ private fun ImdbEpisodeRatingBadge(
 @Composable
 private fun EpisodeListCard(
     video: MetaVideo,
+    parentMetaId: String,
     fallbackImage: String?,
     progressEntry: WatchProgressEntry?,
     imdbRating: Double?,
@@ -1256,12 +1271,22 @@ private fun EpisodeListCard(
                         .padding(start = 8.dp, top = 8.dp),
                 )
 
-                NuvioAnimatedWatchedBadge(
-                    isVisible = isWatched,
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp),
-                )
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    com.nuvio.app.features.downloads.EpisodeDownloadBadge(
+                        parentMetaId = parentMetaId,
+                        seasonNumber = video.season,
+                        episodeNumber = video.episode,
+                        videoId = video.id,
+                        size = 26.dp,
+                    )
+                    NuvioAnimatedWatchedBadge(isVisible = isWatched)
+                }
             }
 
             Column(

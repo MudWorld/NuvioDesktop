@@ -1420,6 +1420,34 @@ object WatchProgressRepository {
         }
     }
 
+    /**
+     * WatchParty: progress is always saved on the device first. Entries that could not reach the server (no
+     * internet, e.g. while watching a download) stay marked; once the connection is back they are sent again and
+     * overwrite the cloud copy.
+     */
+    fun pushUnsyncedProgress() {
+        val dirty = dirtyProgressKeysSnapshot()
+        if (dirty.isEmpty()) return
+        val entries = localEntriesSnapshot().filter { entry ->
+            entry.resolvedProgressKey() in dirty && !ServerItemRef.isServerId(entry.parentMetaId)
+        }
+        if (entries.isEmpty()) return
+        val profileId = currentProfileId
+        val operationGeneration = profileGeneration
+        accountScopeSnapshot().launch {
+            runCatching {
+                syncAdapter.push(profileId = profileId, entries = entries)
+                recordSuccessfulPush(
+                    profileId = profileId,
+                    operationGeneration = operationGeneration,
+                    entries = entries,
+                )
+            }.onFailure { e ->
+                log.e(e) { "Failed to push offline watch progress" }
+            }
+        }
+    }
+
     private fun pushDeleteToServer(entries: Collection<WatchProgressEntry>) {
         if (activeSource.providerId != null) return
         val entries = entries.filterNot { ServerItemRef.isServerId(it.parentMetaId) }

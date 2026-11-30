@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -69,26 +70,9 @@ object DownloadsRepository {
             it.parentMetaId == item.parentMetaId && it.seasonNumber == next.season && it.episodeNumber == next.episode
         }
         if (alreadyThere) return
-        smartScope.launch {
-            val type = item.contentType
-            com.nuvio.app.features.player.PlayerStreamsRepository.loadEpisodeStreams(
-                type = type, videoId = next.id, season = next.season, episode = next.episode,
-            )
-            var chosen: StreamItem? = null
-            for (attempt in 0 until 120) {
-                val state = com.nuvio.app.features.player.PlayerStreamsRepository.episodeStreamsState.value
-                val loading = state.isAnyLoading || state.groups.any { it.isLoading }
-                val downloadable = state.groups.flatMap { it.streams }
-                    .filter { it.playableDirectUrl?.isSupportedDownloadUrl() == true }
-                val ranked = com.nuvio.app.features.streams.SmartStreamSelector.rank(downloadable, item.parentMetaId)
-                    .filter { com.nuvio.app.features.streams.SmartStreamSelector.format(it) != com.nuvio.app.features.streams.SmartStreamSelector.Format.HLS }
-                if (ranked.isNotEmpty() && (!loading || attempt >= 20)) { chosen = ranked.first(); break }
-                if (!loading && attempt > 4) break
-                kotlinx.coroutines.delay(500L)
-            }
-            val stream = chosen ?: return@launch
-            enqueueFromStream(
-                contentType = type,
+        downloadAutomatically(
+            AutoDownloadRequest(
+                contentType = item.contentType,
                 videoId = next.id,
                 parentMetaId = item.parentMetaId,
                 parentMetaType = item.parentMetaType,
@@ -100,9 +84,131 @@ object DownloadsRepository {
                 episodeNumber = next.episode,
                 episodeTitle = next.title,
                 episodeThumbnail = next.thumbnail,
-                stream = stream,
-            )
+            ),
+            showToasts = false,
+        )
+    }
+
+    // ---- WatchParty: one-tap downloads ---------------------------------------------------------------------------
+
+    /** Titles whose best link is being searched right now (logical key -> request), shown as a spinning ring. */
+    private val _resolving = MutableStateFlow<Map<String, AutoDownloadRequest>>(emptyMap())
+    val resolving: StateFlow<Map<String, AutoDownloadRequest>> = _resolving.asStateFlow()
+    private val resolveMutex = kotlinx.coroutines.sync.Mutex()
+
+    fun logicalKeyFor(parentMetaId: String, seasonNumber: Int?, episodeNumber: Int?): String =
+        buildLogicalKey(parentMetaId, seasonNumber, episodeNumber)
+
+    /** The download of one episode (or film), by its video id or by series + season + episode. */
+    fun downloadFor(parentMetaId: String, seasonNumber: Int?, episodeNumber: Int?, videoId: String? = null): DownloadItem? {
+        val items = _uiState.value.items
+        val key = buildLogicalKey(parentMetaId, seasonNumber, episodeNumber)
+        return items.firstOrNull { it.logicalContentKey == key }
+            ?: videoId?.takeIf { it.isNotBlank() }?.let { id -> items.firstOrNull { it.videoId == id } }
+    }
+
+    /**
+     * Netflix-style download: searches the links of this episode (or film) like playback does, takes the best
+     * downloadable MP4 by the learned provider preference (SmartStreamSelector) and puts it into the queue.
+     */
+    fun downloadAutomatically(request: AutoDownloadRequest, showToasts: Boolean = true) {
+        ensureLoaded()
+        val key = buildLogicalKey(request.parentMetaId, request.seasonNumber, request.episodeNumber)
+        val existing = downloadFor(request.parentMetaId, request.seasonNumber, request.episodeNumber, request.videoId)
+        if (existing != null && existing.status != DownloadStatus.Failed) {
+            if (showToasts) {
+                com.nuvio.app.core.ui.NuvioToastController.show(
+                    if (existing.status == DownloadStatus.Completed) "Schon heruntergeladen" else "Ist schon in deinen Downloads",
+                )
+            }
+            if (existing.status == DownloadStatus.Paused) resumeDownload(existing.id)
+            return
         }
+        if (key in _resolving.value) return
+        _resolving.update { it + (key to request) }
+        if (showToasts) com.nuvio.app.core.ui.NuvioToastController.show("Download wird vorbereitet …")
+        smartScope.launch {
+            try {
+                val stream = resolveMutex.withLock {
+                    if (key !in _resolving.value) null else findBestDownloadStream(request)
+                }
+                if (key !in _resolving.value) return@launch
+                if (stream == null) {
+                    if (showToasts) com.nuvio.app.core.ui.NuvioToastController.show("Kein herunterladbarer MP4-Link gefunden")
+                    return@launch
+                }
+                val result = enqueueFromStream(
+                    contentType = request.contentType,
+                    videoId = request.videoId,
+                    parentMetaId = request.parentMetaId,
+                    parentMetaType = request.parentMetaType,
+                    title = request.title,
+                    logo = request.logo,
+                    poster = request.poster,
+                    background = request.background,
+                    seasonNumber = request.seasonNumber,
+                    episodeNumber = request.episodeNumber,
+                    episodeTitle = request.episodeTitle,
+                    episodeThumbnail = request.episodeThumbnail,
+                    stream = stream,
+                )
+                if (showToasts && result != DownloadEnqueueResult.Started && result != DownloadEnqueueResult.Replaced) {
+                    com.nuvio.app.core.ui.NuvioToastController.show(result.toastMessage())
+                }
+            } finally {
+                _resolving.update { it - key }
+            }
+        }
+    }
+
+    /** Stops a link search that has not found a link yet. */
+    fun cancelResolving(key: String) {
+        _resolving.update { it - key }
+    }
+
+    private suspend fun findBestDownloadStream(request: AutoDownloadRequest): StreamItem? {
+        val streams = com.nuvio.app.features.player.PlayerStreamsRepository
+        val selector = com.nuvio.app.features.streams.SmartStreamSelector
+        val seriesKey = request.parentMetaId.takeIf { request.seasonNumber != null }
+        streams.loadDownloadStreams(
+            type = request.contentType,
+            videoId = request.videoId,
+            season = request.seasonNumber,
+            episode = request.episodeNumber,
+        )
+        try {
+            // up to 60 s, like playback: take the best link once every provider answered, or after 20 s
+            for (attempt in 0 until 120) {
+                val state = streams.downloadStreamsState.value
+                val loading = state.isAnyLoading || state.groups.any { it.isLoading }
+                val downloadable = state.groups.flatMap { it.streams }
+                    .filter { it.playableDirectUrl?.isSupportedDownloadUrl() == true }
+                val ranked = selector.rank(downloadable, seriesKey)
+                    .filter { selector.format(it) != com.nuvio.app.features.streams.SmartStreamSelector.Format.HLS }
+                if (ranked.isNotEmpty() && (!loading || attempt >= 40)) return ranked.first()
+                if (!loading && attempt > 10) return null
+                if (_resolving.value.none { it.value == request }) return null
+                kotlinx.coroutines.delay(500L)
+            }
+            return null
+        } finally {
+            streams.stopDownloadStreams()
+        }
+    }
+
+    /** Queue size and progress for the top-right download ring. */
+    fun queueProgress(state: DownloadsUiState = _uiState.value): Float? {
+        val active = state.items.filter { it.isActive || it.status == DownloadStatus.Paused }
+        if (active.isEmpty()) return null
+        val total = active.sumOf { it.totalBytes ?: 0L }
+        if (total <= 0L) return null
+        return (active.sumOf { it.downloadedBytes }.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
+    }
+
+    /** Deletes several downloads at once (selection mode of the Downloads page). */
+    fun deleteItems(ids: Collection<String>) {
+        ensureLoaded()
+        ids.toList().forEach(::cancelDownload)
     }
 
     fun onProfileChanged() {
@@ -273,7 +379,8 @@ object DownloadsRepository {
             sourceSubtitles = stream.externalSubtitles,
             localFileUri = null,
             fileName = fileName,
-            status = DownloadStatus.Downloading,
+            // WatchParty: one download at a time, the others wait in the queue
+            status = if (hasRunningDownload()) DownloadStatus.Queued else DownloadStatus.Downloading,
             downloadedBytes = 0L,
             totalBytes = null,
             errorMessage = null,
@@ -284,7 +391,7 @@ object DownloadsRepository {
         currentItems.add(0, item)
         publish(currentItems)
         persist()
-        startDownload(item)
+        if (item.status == DownloadStatus.Downloading) startDownload(item)
         downloadArtwork(item)
 
         return if (replacedExisting) {
@@ -297,7 +404,7 @@ object DownloadsRepository {
     fun pauseDownload(downloadId: String) {
         ensureLoaded()
         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
-        if (item.status != DownloadStatus.Downloading) return
+        if (item.status != DownloadStatus.Downloading && item.status != DownloadStatus.Queued) return
 
         activeHandles.remove(downloadId)?.cancel()
         mutateItem(downloadId) { current ->
@@ -307,14 +414,12 @@ object DownloadsRepository {
                 errorMessage = null,
             )
         }
+        pumpQueue()
     }
 
     fun pauseActiveDownloads() {
         ensureLoaded()
-        _uiState.value.items
-            .filter { it.status == DownloadStatus.Downloading }
-            .map { it.id }
-            .forEach(::pauseDownload)
+        requeueActiveDownloads()
     }
 
     fun resumeDownload(downloadId: String) {
@@ -323,7 +428,7 @@ object DownloadsRepository {
         if (item.status != DownloadStatus.Paused && item.status != DownloadStatus.Failed) return
 
         val reset = item.copy(
-            status = DownloadStatus.Downloading,
+            status = DownloadStatus.Queued,
             errorMessage = null,
             localFileUri = null,
             updatedAtEpochMs = DownloadsClock.nowEpochMs(),
@@ -331,7 +436,49 @@ object DownloadsRepository {
 
         replaceItem(reset)
         persist()
-        startDownload(reset)
+        pumpQueue()
+    }
+
+    /** True while a download is transferring. */
+    fun hasRunningDownload(): Boolean = _uiState.value.items.any { it.status == DownloadStatus.Downloading }
+
+    /**
+     * WatchParty: starts the next queued download when none is running (oldest first). Called after every
+     * change, on app start and when the app comes back to the foreground.
+     */
+    private var pumping = false
+
+    fun pumpQueue() {
+        if (!hasLoaded || pumping) return
+        pumping = true
+        try {
+            val items = _uiState.value.items
+            val running = items.filter { it.status == DownloadStatus.Downloading }
+            running.filter { it.id !in activeHandles }.forEach { startDownload(it) }
+            if (running.isNotEmpty()) return
+            val next = items.filter { it.status == DownloadStatus.Queued }.minByOrNull { it.createdAtEpochMs } ?: return
+            val started = next.copy(status = DownloadStatus.Downloading, updatedAtEpochMs = DownloadsClock.nowEpochMs())
+            replaceItem(started)
+            persist()
+            startDownload(started)
+        } finally {
+            pumping = false
+        }
+    }
+
+    /** App comes back to the foreground: continue the queue where it stopped. */
+    fun resumeQueue() {
+        ensureLoaded()
+        pumpQueue()
+    }
+
+    /** iOS stops the app in the background: running downloads go back to the queue and continue later. */
+    fun requeueActiveDownloads() {
+        if (!hasLoaded) return
+        _uiState.value.items.filter { it.status == DownloadStatus.Downloading }.forEach { item ->
+            activeHandles.remove(item.id)?.cancel()
+            mutateItem(item.id) { it.copy(status = DownloadStatus.Queued, errorMessage = null) }
+        }
     }
 
     fun retryDownload(downloadId: String) {
@@ -359,6 +506,7 @@ object DownloadsRepository {
 
         publish(_uiState.value.items.filterNot { it.id == downloadId })
         persist()
+        pumpQueue()
     }
 
     /** Removes every download of a series (or a film) at once. */
@@ -417,7 +565,26 @@ object DownloadsRepository {
         if (item.isEpisode) {
             fetch(item.episodeThumbnail ?: item.background, "thumb") { current, name -> current.copy(thumbnailFileName = name) }
         }
+        val existingBackground = _uiState.value.items.firstOrNull {
+            it.parentMetaId == item.parentMetaId && it.id != item.id && it.backgroundFileName != null
+        }?.backgroundFileName
+        if (existingBackground != null) {
+            mutateItem(item.id) { it.copy(backgroundFileName = existingBackground) }
+        } else {
+            fetch(item.background ?: item.episodeThumbnail ?: item.poster, "backdrop") { current, name ->
+                current.copy(backgroundFileName = name)
+            }
+        }
     }
+
+    /** Landscape picture of a series or film for the Downloads pages, stored with the download (works offline). */
+    fun backgroundUri(item: DownloadItem): String? =
+        item.backgroundFileName?.let { DownloadsPlatformDownloader.resolveLocalFileUri(null, it) }
+            ?: _uiState.value.items.firstNotNullOfOrNull { other ->
+                other.backgroundFileName?.takeIf { other.parentMetaId == item.parentMetaId }
+                    ?.let { DownloadsPlatformDownloader.resolveLocalFileUri(null, it) }
+            }
+            ?: item.background ?: thumbnailUri(item)
 
     private fun removeArtwork(item: DownloadItem) {
         val others = _uiState.value.items.filter { it.id != item.id }
@@ -425,6 +592,9 @@ object DownloadsRepository {
             DownloadsPlatformDownloader.resolveLocalFileUri(null, name)?.let(DownloadsPlatformDownloader::removeFile)
         }
         item.thumbnailFileName?.let { name ->
+            DownloadsPlatformDownloader.resolveLocalFileUri(null, name)?.let(DownloadsPlatformDownloader::removeFile)
+        }
+        item.backgroundFileName?.takeIf { name -> others.none { it.backgroundFileName == name } }?.let { name ->
             DownloadsPlatformDownloader.resolveLocalFileUri(null, name)?.let(DownloadsPlatformDownloader::removeFile)
         }
     }
@@ -442,7 +612,11 @@ object DownloadsRepository {
         var shouldPersistNormalized = false
         val normalized = DownloadsCodec.decodeItems(payload)
             .map { item ->
-                val statusNormalized = DownloadsPlatformDownloader.restoreItem(item)
+                val statusNormalized = if (item.status == DownloadStatus.Downloading) {
+                    item.copy(status = DownloadStatus.Queued, errorMessage = null)
+                } else {
+                    DownloadsPlatformDownloader.restoreItem(item)
+                }
 
                 val localUriNormalized = normalizeCompletedLocalFileUri(statusNormalized)
                 if (localUriNormalized != item) {
@@ -456,8 +630,7 @@ object DownloadsRepository {
         if (shouldPersistNormalized) {
             persist()
         }
-        normalized.filter { it.status == DownloadStatus.Downloading && it.id !in activeHandles }
-            .forEach(::startDownload)
+        pumpQueue()
     }
 
     private fun startDownload(item: DownloadItem, attempt: Int = 1) {
@@ -496,6 +669,7 @@ object DownloadsRepository {
                         updatedAtEpochMs = DownloadsClock.nowEpochMs(),
                     )
                 }
+                pumpQueue()
             },
             onFailure = onFailure@ { message ->
                 activeHandles.remove(item.id)
@@ -515,6 +689,7 @@ object DownloadsRepository {
                         )
                     }
                 }
+                pumpQueue()
             },
             onPaused = {
                 activeHandles.remove(item.id)
@@ -522,6 +697,7 @@ object DownloadsRepository {
                     if (current.status != DownloadStatus.Downloading) return@mutateItem current
                     current.copy(status = DownloadStatus.Paused, errorMessage = null)
                 }
+                pumpQueue()
             },
         )
 

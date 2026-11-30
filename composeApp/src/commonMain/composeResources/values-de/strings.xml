@@ -1183,6 +1183,8 @@
     <string name="library_load_failed">Bibliothek konnte nicht geladen werden</string>
     <string name="library_other">Andere</string>
     <string name="library_title">Bibliothek</string>
+    <string name="library_source_saved">Gespeichert</string>
+    <string name="library_source_cloud">Cloud</string>
     <string name="library_trakt_empty_message">Verbinde Trakt und speichere Titel in deiner Watchlist oder in persönlichen Listen.</string>
     <string name="library_trakt_empty_title">Deine Trakt-Bibliothek ist leer</string>
     <string name="library_trakt_load_failed">Trakt-Bibliothek konnte nicht geladen werden</string>

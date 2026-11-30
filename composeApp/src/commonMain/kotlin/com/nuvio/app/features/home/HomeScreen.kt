@@ -916,7 +916,13 @@ fun HomeScreen(
         }
     }
     val hasRenderableHomeRows = homeUiState.sections.isNotEmpty() || hasRenderableCollectionRows
-    val showHeroSlot = shouldShowHomeHeroSlot(
+    // WatchParty: without internet Home only shows the downloads (everything stored on the device)
+    val homeDownloads by remember {
+        com.nuvio.app.features.downloads.DownloadsRepository.ensureLoaded()
+        com.nuvio.app.features.downloads.DownloadsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val showOfflineDownloads = networkStatusUiState.isOfflineLike && homeDownloads.completedItems.isNotEmpty()
+    val showHeroSlot = !showOfflineDownloads && shouldShowHomeHeroSlot(
         heroEnabled = homeSettingsUiState.heroEnabled,
         hasHeroItems = homeUiState.heroItems.isNotEmpty(),
         isResolvingHeroSources = isResolvingHeroSources,
@@ -1039,6 +1045,15 @@ fun HomeScreen(
             }
 
             when {
+                showOfflineDownloads -> {
+                    item(key = "home_offline_downloads", contentType = "downloads") {
+                        com.nuvio.app.features.downloads.HomeOfflineDownloads(
+                            modifier = Modifier.padding(top = 8.dp, bottom = 24.dp),
+                            sectionPadding = if (isDesktop) homeSectionPadding else 16.dp,
+                        )
+                    }
+                }
+
                 isInitialHomeContentLoading -> {
                     homeContinueWatchingSections(
                         preferences = continueWatchingPreferences,

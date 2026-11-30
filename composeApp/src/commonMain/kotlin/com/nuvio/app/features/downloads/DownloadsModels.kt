@@ -17,6 +17,8 @@ enum class DownloadStatus {
     Paused,
     Completed,
     Failed,
+    /** WatchParty: waits in the download queue (one download runs at a time, like Netflix). */
+    Queued,
 }
 
 @Serializable
@@ -40,6 +42,8 @@ data class DownloadItem(
     val showDescription: String? = null,
     val posterFileName: String? = null,
     val thumbnailFileName: String? = null,
+    /** Landscape artwork (backdrop) stored with the download for the Downloads pages. */
+    val backgroundFileName: String? = null,
     /** Set once the episode was watched to the end; Smart Downloads removes it later. */
     val watchedAtEpochMs: Long? = null,
     val streamTitle: String,
@@ -77,6 +81,13 @@ data class DownloadItem(
                 .coerceIn(0f, 1f)
         }
 
+    /** Size on disk when finished, otherwise the expected size (or what is loaded so far). */
+    val sizeBytes: Long
+        get() = totalBytes?.takeIf { it > 0L } ?: downloadedBytes
+
+    val isActive: Boolean
+        get() = status == DownloadStatus.Downloading || status == DownloadStatus.Queued
+
     val logicalContentKey: String
         get() = if (isEpisode) {
             "${parentMetaId.trim()}|${seasonNumber ?: -1}|${episodeNumber ?: -1}"
@@ -84,6 +95,22 @@ data class DownloadItem(
             "${parentMetaId.trim()}|movie"
         }
 }
+
+/** WatchParty: what to download when an episode (or film) is downloaded with one tap. */
+data class AutoDownloadRequest(
+    val contentType: String,
+    val videoId: String,
+    val parentMetaId: String,
+    val parentMetaType: String,
+    val title: String,
+    val logo: String?,
+    val poster: String?,
+    val background: String?,
+    val seasonNumber: Int?,
+    val episodeNumber: Int?,
+    val episodeTitle: String?,
+    val episodeThumbnail: String?,
+)
 
 data class DownloadsUiState(
     val items: List<DownloadItem> = emptyList(),

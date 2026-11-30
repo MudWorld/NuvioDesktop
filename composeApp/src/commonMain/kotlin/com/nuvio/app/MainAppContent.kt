@@ -9,6 +9,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -257,6 +263,9 @@ internal fun MainAppContent(
             } else {
                 navController.navigate(DownloadShowRoute(showId, title))
             }
+        }
+        com.nuvio.app.features.downloads.DownloadsNavigation.openDetails = { type, id, title ->
+            navController.navigate(DetailRoute(type = type, id = id, title = title))
         }
         val appUpdaterController = rememberAppUpdaterController()
         val hapticFeedback = LocalHapticFeedback.current
@@ -626,6 +635,8 @@ internal fun MainAppContent(
             -> watchSourceReconnectPending = true
 
             NetworkCondition.Online -> {
+                // WatchParty: progress saved while offline goes to the cloud first (local wins)
+                WatchProgressRepository.pushUnsyncedProgress()
                 if (!watchSourceReconnectPending) return@LaunchedEffect
 
                 val profileId = profileState.activeProfile?.profileIndex
@@ -673,6 +684,8 @@ internal fun MainAppContent(
             NetworkCondition.ServersUnreachable,
             -> {
                 offlineLaunchRouteHandled = true
+                // WatchParty: Home itself shows the downloads when offline, no jump to the downloads page
+                if (true) return@LaunchedEffect
                 if (!AppFeaturePolicy.downloadsEnabled) return@LaunchedEffect
                 val hasPlayableDownload = downloadsUiState.completedItems.any {
                     DownloadsRepository.playableLocalFileUri(it) != null
@@ -916,6 +929,7 @@ internal fun MainAppContent(
             val launchId = PlayerLaunchStore.put(playerLaunch)
             navController.navigate(PlayerRoute(launchId = launchId, title = playerLaunch.title))
         }
+        com.nuvio.app.features.downloads.DownloadsNavigation.play = { openDownloadedItem(it) }
 
         fun openExternalStreamUrl(url: String): Boolean {
             val opened = runCatching {
@@ -2212,6 +2226,19 @@ internal fun MainAppContent(
                     .align(Alignment.BottomCenter)
                     .zIndex(15f),
             )
+
+            // WatchParty: Netflix-style download ring top right while something downloads or waits in the queue
+            if (currentRoute !is PlayerRoute && currentRoute !is StreamRoute && currentRoute !is PartyRoute &&
+                currentRoute !is DownloadsRoute && currentRoute !is DownloadShowRoute
+            ) {
+                com.nuvio.app.features.downloads.DownloadsQueueButton(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
+                        .padding(top = 6.dp, end = 14.dp)
+                        .zIndex(14f),
+                )
+            }
 
             NuvioToastHost(
                 modifier = Modifier

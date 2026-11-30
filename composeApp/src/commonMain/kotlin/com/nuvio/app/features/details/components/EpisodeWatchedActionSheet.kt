@@ -9,6 +9,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAddCheckCircle
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Downloading
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,6 +48,11 @@ fun EpisodeWatchedActionSheet(
     onToggleSeasonWatched: () -> Unit,
     showPlayManually: Boolean = false,
     onPlayManually: (() -> Unit)? = null,
+    /** WatchParty: "Herunterladen" (best MP4 link, found automatically) or the state of the download. */
+    downloadState: EpisodeDownloadState? = null,
+    onDownload: (() -> Unit)? = null,
+    onDeleteDownload: (() -> Unit)? = null,
+    onShowDownloads: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
@@ -123,9 +131,47 @@ fun EpisodeWatchedActionSheet(
                     },
                 )
             }
+            if (downloadState != null) {
+                val close: () -> Unit = {
+                    coroutineScope.launch { dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss) }
+                }
+                when (downloadState) {
+                    EpisodeDownloadState.None -> if (onDownload != null) {
+                        NuvioBottomSheetActionRow(
+                            icon = Icons.Rounded.Download,
+                            title = "Herunterladen",
+                            onClick = {
+                                onDownload()
+                                close()
+                            },
+                        )
+                    }
+                    EpisodeDownloadState.InProgress -> NuvioBottomSheetActionRow(
+                        icon = Icons.Rounded.Downloading,
+                        title = "Wird heruntergeladen – Warteschlange anzeigen",
+                        onClick = {
+                            close()
+                            onShowDownloads?.invoke()
+                        },
+                    )
+                    EpisodeDownloadState.Completed -> if (onDeleteDownload != null) {
+                        NuvioBottomSheetActionRow(
+                            icon = Icons.Rounded.Delete,
+                            title = "Download löschen",
+                            onClick = {
+                                onDeleteDownload()
+                                close()
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }
+
+/** WatchParty: download state of one episode for the long-press menu. */
+enum class EpisodeDownloadState { None, InProgress, Completed }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

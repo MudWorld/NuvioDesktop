@@ -109,6 +109,41 @@ object PlayerStreamsRepository {
         )
     }
 
+    // WatchParty: link search for downloads, kept apart from the player's panels so a download never
+    // replaces the sources or the next-episode links the player is showing.
+    private val _downloadStreamsState = MutableStateFlow(StreamsUiState())
+    val downloadStreamsState: StateFlow<StreamsUiState> = _downloadStreamsState.asStateFlow()
+    private var downloadStreamsJob: Job? = null
+    private var downloadStreamsRequestKey: String? = null
+
+    fun loadDownloadStreams(
+        type: String,
+        videoId: String,
+        season: Int? = null,
+        episode: Int? = null,
+    ) {
+        fetchStreams(
+            panelName = "downloadStreams",
+            type = type,
+            videoId = videoId,
+            season = season,
+            episode = episode,
+            forceRefresh = false,
+            stateFlow = _downloadStreamsState,
+            requestKeyHolder = { downloadStreamsRequestKey },
+            setRequestKey = { downloadStreamsRequestKey = it },
+            jobHolder = { downloadStreamsJob },
+            setJob = { downloadStreamsJob = it },
+        )
+    }
+
+    fun stopDownloadStreams() {
+        downloadStreamsJob?.cancel()
+        downloadStreamsJob = null
+        downloadStreamsRequestKey = null
+        _downloadStreamsState.value = StreamsUiState()
+    }
+
     fun stopSourcesLoading() {
         PluginRepository.setLocalPluginSearchPaused(true)
         cancelSourceJob()
