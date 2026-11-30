@@ -176,8 +176,9 @@ fun EpisodeDownloadBadge(
         DownloadsRepository.logicalKeyFor(parentMetaId, seasonNumber, episodeNumber)
     }
     val item = remember(uiState.items, key, videoId) {
-        uiState.items.firstOrNull { it.logicalContentKey == key }
-            ?: videoId?.takeIf { it.isNotBlank() }?.let { id -> uiState.items.firstOrNull { it.videoId == id } }
+        uiState.items.filter { it.episodeContentKey == key }.ifEmpty {
+            videoId?.takeIf { it.isNotBlank() }?.let { id -> uiState.items.filter { it.videoId == id } }.orEmpty()
+        }.episodeAggregate()
     }
     val isResolving = key in resolving
     if (item == null && !isResolving) return
@@ -355,7 +356,10 @@ fun DownloadsQueueSheet(onDismiss: () -> Unit) {
                     QueueRow(
                         imageUrl = DownloadsRepository.thumbnailUri(item),
                         title = item.title,
-                        subtitle = queueEpisodeLine(item.seasonNumber, item.episodeNumber, item.episodeTitle),
+                        subtitle = listOfNotNull(
+                            queueEpisodeLine(item.seasonNumber, item.episodeNumber, item.episodeTitle),
+                            item.partLabel,
+                        ).joinToString(" · ").ifBlank { null },
                         status = queueStatusLine(item),
                         statusIsError = item.status == DownloadStatus.Failed,
                         progress = item.totalBytes?.takeIf { it > 0L }?.let { item.progressFraction },
@@ -486,8 +490,9 @@ internal fun List<DownloadItem>.downloadTitleGroups(): List<List<DownloadItem>> 
 internal fun List<DownloadItem>.titleGroupDetail(): String {
     val first = first()
     val size = formatDownloadBytes(sumOf { it.sizeBytes })
+    val episodes = episodeCount()
     return if (first.isEpisode) {
-        "${this.size} ${if (this.size == 1) "Folge" else "Folgen"} · $size"
+        "$episodes ${if (episodes == 1) "Folge" else "Folgen"} · $size"
     } else {
         "Film · $size"
     }
@@ -534,7 +539,11 @@ fun DownloadTitleCard(
                     ),
             )
             Text(
-                text = if (first.isEpisode) "${group.size} ${if (group.size == 1) "Folge" else "Folgen"}" else "Film",
+                text = if (first.isEpisode) {
+                    group.episodeCount().let { "$it ${if (it == 1) "Folge" else "Folgen"}" }
+                } else {
+                    "Film"
+                },
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(8.dp)
@@ -617,6 +626,9 @@ internal fun openDownloadGroup(group: List<DownloadItem>) {
         DownloadsNavigation.open?.invoke(first.parentMetaId, first.title)
     }
 }
+
+/** Episodes in a group; the parts of a split episode count once. */
+internal fun List<DownloadItem>.episodeCount(): Int = map { it.episodeContentKey }.distinct().size
 
 internal fun formatDownloadBytes(bytes: Long): String {
     if (bytes <= 0L) return "0 ${localizedByteUnit("MB")}"

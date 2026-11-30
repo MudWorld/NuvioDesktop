@@ -257,6 +257,8 @@ fun DetailActions(
     onWatchedClick: () -> Unit,
     onSaveClick: () -> Unit,
     onSaveLongClick: (() -> Unit)?,
+    /** WatchParty: download button for films, shown next to "Abspielen". */
+    downloadAction: DetailSecondaryAction? = null,
 ) {
     val shuffleAction = onShuffleClick?.let { onClick ->
         DetailSecondaryAction(
@@ -269,9 +271,10 @@ fun DetailActions(
     DetailActionButtons(
         playLabel = if (playEnabled) playLabel else stringResource(Res.string.playback_unavailable),
         playEnabled = playEnabled,
-        pinnedAction = shuffleAction?.takeIf { shuffleEnabled },
+        pinnedAction = shuffleAction?.takeIf { shuffleEnabled } ?: downloadAction,
         secondaryActions = buildList {
             if (!shuffleEnabled) shuffleAction?.let(::add)
+            if (shuffleEnabled) downloadAction?.let(::add)
             add(
                 DetailSecondaryAction(
                     label = stringResource(if (isWatched) Res.string.hero_mark_unwatched else Res.string.hero_mark_watched),

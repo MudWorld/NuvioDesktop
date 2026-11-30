@@ -44,6 +44,8 @@ data class DownloadItem(
     val thumbnailFileName: String? = null,
     /** Landscape artwork (backdrop) stored with the download for the Downloads pages. */
     val backgroundFileName: String? = null,
+    /** "Teil 1/2" when German TV split this episode in two; every part is its own download. */
+    val partLabel: String? = null,
     /** Set once the episode was watched to the end; Smart Downloads removes it later. */
     val watchedAtEpochMs: Long? = null,
     val streamTitle: String,
@@ -88,12 +90,20 @@ data class DownloadItem(
     val isActive: Boolean
         get() = status == DownloadStatus.Downloading || status == DownloadStatus.Queued
 
-    val logicalContentKey: String
+    /** Part number of a split episode (1 when it is not split). */
+    val partIndex: Int
+        get() = partLabel?.let { splitPartLabelPattern.find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 1
+
+    /** Same for every part of one episode. */
+    val episodeContentKey: String
         get() = if (isEpisode) {
             "${parentMetaId.trim()}|${seasonNumber ?: -1}|${episodeNumber ?: -1}"
         } else {
             "${parentMetaId.trim()}|movie"
         }
+
+    val logicalContentKey: String
+        get() = if (partIndex > 1) "$episodeContentKey|p$partIndex" else episodeContentKey
 }
 
 /** WatchParty: what to download when an episode (or film) is downloaded with one tap. */
@@ -138,12 +148,27 @@ enum class DownloadEnqueueResult {
     }
 }
 
+internal val splitPartLabelPattern = Regex("""Teil (\d+)/(\d+)""")
+
+/** The state of one episode over all its parts: the part still loading wins, finished only when all are. */
+fun List<DownloadItem>.episodeAggregate(): DownloadItem? =
+    minByOrNull {
+        when (it.status) {
+            DownloadStatus.Downloading -> 0
+            DownloadStatus.Queued -> 1
+            DownloadStatus.Paused -> 2
+            DownloadStatus.Failed -> 3
+            DownloadStatus.Completed -> 4 + it.partIndex
+        }
+    }
+
 internal fun List<DownloadItem>.sortedForSeriesDownloads(): List<DownloadItem> =
     sortedWith(downloadSeriesEpisodeComparator)
 
 internal val downloadSeriesEpisodeComparator: Comparator<DownloadItem> =
     compareBy<DownloadItem> { it.seasonNumber ?: Int.MAX_VALUE }
         .thenBy { it.episodeNumber ?: Int.MAX_VALUE }
+        .thenBy { it.partIndex }
         .thenBy { it.episodeTitle?.trim().orEmpty().lowercase() }
         .thenBy { it.title.trim().lowercase() }
         .thenBy { it.id }
