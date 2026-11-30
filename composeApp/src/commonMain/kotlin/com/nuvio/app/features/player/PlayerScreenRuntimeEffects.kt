@@ -526,8 +526,9 @@ private fun PlayerScreenRuntime.BindSourcePreferenceLearning() {
     LaunchedEffect(activeVideoId, watchedEnough) {
         if (!watchedEnough) return@LaunchedEffect
         if (activeSourceUrl.orEmpty().startsWith("http")) return@LaunchedEffect
-        val download = com.nuvio.app.features.downloads.DownloadsRepository
-            .findPlayableDownloadByVideoId(activeVideoId) ?: return@LaunchedEffect
+        val download = com.nuvio.app.features.downloads.DownloadsRepository.findDownloadByLocalUri(activeSourceUrl)
+            ?: com.nuvio.app.features.downloads.DownloadsRepository.findPlayableDownloadByVideoId(activeVideoId)
+            ?: return@LaunchedEffect
         val next = nextEpisodeInfo?.let { info -> playerMetaVideos.firstOrNull { it.id == info.videoId } }
         com.nuvio.app.features.downloads.DownloadsRepository.onDownloadedEpisodeWatched(download, next)
     }
@@ -815,6 +816,13 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                 } else null,
             )
         } else null
+    }
+
+    // WatchParty: a downloaded "Teil 1/2" goes on with the downloaded "Teil 2/2" when it ends, also offline
+    LaunchedEffect(playbackSnapshot.isEnded, activePlaybackKey) {
+        if (playbackSnapshot.isEnded && activeStream == null) {
+            continueWithDownloadedSplitPart()
+        }
     }
 
     LaunchedEffect(playbackSnapshot.isEnded) {

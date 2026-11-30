@@ -33,6 +33,7 @@ object DownloadsRepository {
     val smartDownloads: StateFlow<Boolean> = _smartDownloads.asStateFlow()
     private var hasLoaded = false
     private var nextDownloadOrdinal = 0L
+    private var lastEnqueuedAtEpochMs = 0L
 
     fun ensureLoaded() {
         if (hasLoaded) return
@@ -65,6 +66,9 @@ object DownloadsRepository {
     fun onDownloadedEpisodeWatched(item: DownloadItem, next: com.nuvio.app.features.details.MetaVideo?) {
         ensureLoaded()
         if (item.watchedAtEpochMs == null) mutateItem(item.id) { it.copy(watchedAtEpochMs = DownloadsClock.nowEpochMs()) }
+        // part 1 of a split episode: the episode is only done after its last part
+        val totalParts = item.partLabel?.let { splitPartLabelPattern.find(it)?.groupValues?.get(2)?.toIntOrNull() } ?: 1
+        if (item.partIndex < totalParts) return
         if (!_smartDownloads.value || next == null || next.season == null || next.episode == null) return
         val alreadyThere = _uiState.value.items.any {
             it.parentMetaId == item.parentMetaId && it.seasonNumber == next.season && it.episodeNumber == next.episode
@@ -101,10 +105,29 @@ object DownloadsRepository {
 
     /** The download of one episode (or film), by its video id or by series + season + episode. */
     fun downloadFor(parentMetaId: String, seasonNumber: Int?, episodeNumber: Int?, videoId: String? = null): DownloadItem? {
+        return downloadsForEpisode(parentMetaId, seasonNumber, episodeNumber, videoId).episodeAggregate()
+    }
+
+    /** Every part of one episode (one item unless German TV split it). */
+    fun downloadsForEpisode(parentMetaId: String, seasonNumber: Int?, episodeNumber: Int?, videoId: String? = null): List<DownloadItem> {
         val items = _uiState.value.items
         val key = buildLogicalKey(parentMetaId, seasonNumber, episodeNumber)
-        return items.firstOrNull { it.logicalContentKey == key }
-            ?: videoId?.takeIf { it.isNotBlank() }?.let { id -> items.firstOrNull { it.videoId == id } }
+        return items.filter { it.episodeContentKey == key }.ifEmpty {
+            videoId?.takeIf { it.isNotBlank() }?.let { id -> items.filter { it.videoId == id } }.orEmpty()
+        }
+    }
+
+    /** Deletes an episode with all its parts. */
+    fun deleteEpisode(parentMetaId: String, seasonNumber: Int?, episodeNumber: Int?, videoId: String? = null) {
+        ensureLoaded()
+        downloadsForEpisode(parentMetaId, seasonNumber, episodeNumber, videoId).forEach { cancelDownload(it.id) }
+    }
+
+    /** The finished download of part [partLabel] ("Teil 2/2") of an episode, for the player. */
+    fun downloadedSplitPart(parentMetaId: String, seasonNumber: Int?, episodeNumber: Int?, partLabel: String): DownloadItem? {
+        ensureLoaded()
+        return downloadsForEpisode(parentMetaId, seasonNumber, episodeNumber)
+            .firstOrNull { it.partLabel == partLabel && it.hasPlayableLocalFile() }
     }
 
     /**
@@ -129,15 +152,19 @@ object DownloadsRepository {
         if (showToasts) com.nuvio.app.core.ui.NuvioToastController.show("Download wird vorbereitet …")
         smartScope.launch {
             try {
-                val stream = resolveMutex.withLock {
-                    if (key !in _resolving.value) null else findBestDownloadStream(request)
+                val parts = resolveMutex.withLock {
+                    if (key !in _resolving.value) emptyList() else findBestDownloadStreams(request)
                 }
                 if (key !in _resolving.value) return@launch
-                if (stream == null) {
+                if (parts.isEmpty()) {
                     if (showToasts) com.nuvio.app.core.ui.NuvioToastController.show("Kein herunterladbarer MP4-Link gefunden")
                     return@launch
                 }
-                val result = enqueueFromStream(
+                if (showToasts && parts.size > 1) {
+                    com.nuvio.app.core.ui.NuvioToastController.show("Folge in ${parts.size} Teilen – alle Teile werden geladen")
+                }
+                var result = DownloadEnqueueResult.Started
+                for (stream in parts) result = enqueueFromStream(
                     contentType = request.contentType,
                     videoId = request.videoId,
                     parentMetaId = request.parentMetaId,
@@ -166,6 +193,30 @@ object DownloadsRepository {
         _resolving.update { it - key }
     }
 
+    /**
+     * The best link, plus the other parts when German TV split the episode ("Teil 1/2", "Teil 2/2"): same hoster
+     * as part 1 when possible.
+     */
+    private suspend fun findBestDownloadStreams(request: AutoDownloadRequest): List<StreamItem> {
+        val best = findBestDownloadStream(request) ?: return emptyList()
+        val match = splitPartLabelPattern.find(best.name.orEmpty()) ?: return listOf(best)
+        val total = match.groupValues[2].toIntOrNull() ?: return listOf(best)
+        if (total < 2) return listOf(best)
+        val host = best.name?.substringAfterLast(" · ")
+        val candidates = lastDownloadCandidates
+        val parts = (1..total).map { part ->
+            val label = "Teil $part/$total"
+            if (best.name?.contains(label) == true) best else {
+                val withLabel = candidates.filter { it.name?.contains(label) == true }
+                withLabel.firstOrNull { host != null && it.name?.substringAfterLast(" · ") == host } ?: withLabel.firstOrNull()
+            }
+        }
+        return parts.filterNotNull()
+    }
+
+    /** Downloadable links seen by the last link search, best first (used to find the other parts). */
+    private var lastDownloadCandidates: List<StreamItem> = emptyList()
+
     private suspend fun findBestDownloadStream(request: AutoDownloadRequest): StreamItem? {
         val streams = com.nuvio.app.features.player.PlayerStreamsRepository
         val selector = com.nuvio.app.features.streams.SmartStreamSelector
@@ -185,7 +236,10 @@ object DownloadsRepository {
                     .filter { it.playableDirectUrl?.isSupportedDownloadUrl() == true }
                 val ranked = selector.rank(downloadable, seriesKey)
                     .filter { selector.format(it) != com.nuvio.app.features.streams.SmartStreamSelector.Format.HLS }
-                if (ranked.isNotEmpty() && (!loading || attempt >= 40)) return ranked.first()
+                if (ranked.isNotEmpty() && (!loading || attempt >= 40)) {
+                    lastDownloadCandidates = ranked
+                    return ranked.first()
+                }
                 if (!loading && attempt > 10) return null
                 if (_resolving.value.none { it.value == request }) return null
                 kotlinx.coroutines.delay(500L)
@@ -228,11 +282,20 @@ object DownloadsRepository {
         notifyLiveStatusPlatform()
     }
 
+    /** The download whose file is playing right now. */
+    fun findDownloadByLocalUri(localFileUri: String?): DownloadItem? {
+        val uri = localFileUri?.trim()?.takeIf { it.isNotBlank() && !it.startsWith("http") } ?: return null
+        ensureLoaded()
+        val name = uri.substringAfterLast('/').replace("%20", " ")
+        return _uiState.value.items.firstOrNull { it.localFileUri == uri }
+            ?: _uiState.value.items.firstOrNull { it.status == DownloadStatus.Completed && it.fileName == name }
+    }
+
     fun findPlayableDownloadByVideoId(videoId: String?): DownloadItem? {
         ensureLoaded()
         val normalizedVideoId = videoId?.trim().orEmpty()
         if (normalizedVideoId.isBlank()) return null
-        return _uiState.value.items.firstOrNull { item ->
+        return _uiState.value.items.sortedBy { it.partIndex }.firstOrNull { item ->
             item.videoId == normalizedVideoId && item.hasPlayableLocalFile()
         }
     }
@@ -244,7 +307,8 @@ object DownloadsRepository {
         videoId: String? = null,
     ): DownloadItem? {
         ensureLoaded()
-        val items = _uiState.value.items
+        // a split episode always starts with part 1
+        val items = _uiState.value.items.sortedBy { it.partIndex }
         val normalizedParentMetaId = parentMetaId.trim()
 
         findPlayableDownloadByVideoId(videoId)?.let { return it }
@@ -316,12 +380,19 @@ object DownloadsRepository {
             return DownloadEnqueueResult.UnsupportedFormat
         }
 
-        val now = DownloadsClock.nowEpochMs()
+        // strictly increasing, so the queue keeps the order (part 1 before part 2)
+        val now = maxOf(DownloadsClock.nowEpochMs(), lastEnqueuedAtEpochMs + 1).also { lastEnqueuedAtEpochMs = it }
+        val partLabel = if (seasonNumber != null && episodeNumber != null) {
+            splitPartLabelPattern.find(stream.name.orEmpty())?.value
+        } else {
+            null
+        }
+        val partIndex = partLabel?.let { splitPartLabelPattern.find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 1
         val logicalKey = buildLogicalKey(
             parentMetaId = parentMetaId,
             seasonNumber = seasonNumber,
             episodeNumber = episodeNumber,
-        )
+        ) + if (partIndex > 1) "|p$partIndex" else ""
 
         var replacedExisting = false
         val currentItems = _uiState.value.items.toMutableList()
@@ -345,7 +416,7 @@ object DownloadsRepository {
             title = title,
             seasonNumber = seasonNumber,
             episodeNumber = episodeNumber,
-            episodeTitle = episodeTitle,
+            episodeTitle = listOfNotNull(episodeTitle, partLabel).joinToString(" "),
             fallbackTitle = stream.streamLabel,
             sourceUrl = sourceUrl,
             downloadId = downloadId,
@@ -368,6 +439,7 @@ object DownloadsRepository {
             episodeOverview = cachedVideo?.overview?.takeIf { it.isNotBlank() },
             episodeRuntimeMinutes = cachedVideo?.runtime,
             showDescription = cachedMeta?.description?.takeIf { it.isNotBlank() },
+            partLabel = partLabel,
             streamTitle = stream.streamLabel,
             streamSubtitle = stream.streamSubtitle,
             providerName = stream.addonName,

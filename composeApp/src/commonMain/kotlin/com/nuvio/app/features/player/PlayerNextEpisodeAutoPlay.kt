@@ -354,6 +354,34 @@ internal fun PlayerScreenRuntime.cancelNextEpisodePreload() {
     nextEpisodePreloadTriggered = false
 }
 
+/**
+ * WatchParty: the next part of a split episode from the downloads ("Teil 2/2" after "Teil 1/2"), from the
+ * beginning. Returns false when there is no next part or it is not downloaded.
+ */
+internal fun PlayerScreenRuntime.continueWithDownloadedSplitPart(): Boolean {
+    val label = nextSplitPartLabel(activeStream?.name ?: activeStreamTitle) ?: return false
+    val season = activeSeasonNumber
+    val episodeNumber = activeEpisodeNumber
+    val item = DownloadsRepository.downloadedSplitPart(parentMetaId, season, episodeNumber, label) ?: return false
+    val episode = playerMetaVideos.firstOrNull { it.season == season && it.episode == episodeNumber }
+        ?: MetaVideo(
+            id = activeVideoId?.takeIf { it.isNotBlank() } ?: item.videoId,
+            title = activeEpisodeTitle?.takeIf { it.isNotBlank() } ?: item.episodeTitle.orEmpty(),
+            thumbnail = item.episodeThumbnail,
+            season = season,
+            episode = episodeNumber,
+            overview = item.episodeOverview,
+        )
+    nextEpisodeAutoPlayJob?.cancel()
+    nextEpisodeAutoPlaySearching = false
+    nextEpisodeAutoPlayCountdown = null
+    showNextEpisodeCard = false
+    switchToDownloadedEpisode(item, episode)
+    activeInitialPositionMs = 0L
+    activeInitialProgressFraction = null
+    return true
+}
+
 // ---- WatchParty: episodes split for German TV ("Teil 1/2", "Teil 2/2" from the Aniworld plugin) ----------------
 
 private val splitPartPattern = Regex("""Teil (\d+)/(\d+)""")
@@ -374,6 +402,8 @@ internal fun nextSplitPartLabel(streamName: String?): String? {
 internal fun PlayerScreenRuntime.continueWithNextSplitPart(): Boolean {
     val current = activeStream
     val label = nextSplitPartLabel(current?.name ?: activeStreamTitle) ?: return false
+    // a downloaded next part plays from the device (also offline)
+    if (continueWithDownloadedSplitPart()) return true
     val videoId = activeVideoId ?: return false
     val type = contentType ?: parentMetaType
     val season = activeSeasonNumber

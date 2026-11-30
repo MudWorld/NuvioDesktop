@@ -289,8 +289,9 @@ private fun LazyListScope.downloadsOverview(
                 Text("Noch keine Downloads", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface)
                 Text(
-                    "Halte eine Folge gedrückt und tippe auf „Herunterladen“. Die App sucht automatisch den besten " +
-                        "MP4-Link und lädt die Folge auf dein iPad – dann kannst du sie auch ohne Internet schauen.",
+                    "Halte eine Folge gedrückt und tippe auf „Herunterladen“, bei Filmen auf das Download-Symbol neben " +
+                        "„Abspielen“. Die App sucht automatisch den besten MP4-Link und lädt ihn auf dein iPad – dann " +
+                        "kannst du auch ohne Internet schauen.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -565,5 +566,5 @@ private fun downloadedEpisodeTitle(item: DownloadItem): String {
     if (!item.isEpisode) return item.title
     val name = item.episodeTitle?.trim()?.takeIf { it.isNotBlank() }
     val number = item.episodeNumber?.let { "E$it" }
-    return listOfNotNull(number, name ?: item.title).joinToString("  ")
+    return listOfNotNull(number, name ?: item.title, item.partLabel?.let { "· $it" }).joinToString("  ")
 }
