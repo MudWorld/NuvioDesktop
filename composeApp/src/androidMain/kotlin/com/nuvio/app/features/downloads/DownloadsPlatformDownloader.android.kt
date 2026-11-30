@@ -54,7 +54,7 @@ internal actual object DownloadsPlatformDownloader {
                         DownloadStatus.Downloading -> onProgress(item.downloadedBytes, item.totalBytes)
                         DownloadStatus.Completed -> onSuccess(checkNotNull(item.localFileUri), item.totalBytes)
                         DownloadStatus.Failed -> onFailure(item.errorMessage ?: "Download failed")
-                        DownloadStatus.Paused -> onPaused()
+                        DownloadStatus.Paused, DownloadStatus.Queued -> onPaused()
                     }
                     item.status == DownloadStatus.Downloading
                 }.collect()
