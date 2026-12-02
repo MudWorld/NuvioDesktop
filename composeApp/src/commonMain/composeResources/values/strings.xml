@@ -2579,4 +2579,18 @@
     <string name="streams_report_sent">Thanks, reported</string>
     <string name="streams_report_failed">The report could not be sent</string>
     <string name="plugins_provider_down">Currently faulty, skipped in the search</string>
+    <string name="player_autoplay_next_episode_toggle">Autoplay next episode</string>
+    <string name="player_autoplay_next_episode_on">Autoplay next episode: On</string>
+    <string name="player_autoplay_next_episode_off">Autoplay next episode: Off</string>
+    <string name="player_next_episode_dismiss">Cancel</string>
+    <string name="settings_playback_anime4k">Anime4K upscaling</string>
+    <string name="settings_playback_anime4k_dialog">Anime4K Shader Preset</string>
+    <string name="settings_playback_anime4k_off">Off</string>
+    <string name="settings_playback_anime4k_off_desc">Play without extra Anime4K shaders.</string>
+    <string name="settings_playback_anime4k_low">Light (Low-End)</string>
+    <string name="settings_playback_anime4k_low_desc">Faster real-time anime sharpening for integrated GPUs.</string>
+    <string name="settings_playback_anime4k_high">High (High-End)</string>
+    <string name="settings_playback_anime4k_high_desc">Maximum anime upscaling quality for dedicated GPUs.</string>
+    <string name="settings_playback_anime4k_downloading">Downloading shaders…</string>
+    <string name="settings_playback_anime4k_error">Download failed (%1$s)</string>
 </resources>

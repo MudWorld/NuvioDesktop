@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,6 +60,7 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_player_episode_title_format
 import nuvio.composeapp.generated.resources.detail_btn_play
 import nuvio.composeapp.generated.resources.player_next_episode
+import nuvio.composeapp.generated.resources.player_next_episode_dismiss
 import nuvio.composeapp.generated.resources.player_next_episode_finding_source
 import nuvio.composeapp.generated.resources.player_next_episode_playing_via_countdown
 import nuvio.composeapp.generated.resources.player_next_episode_thumbnail
@@ -248,6 +250,24 @@ fun NextEpisodeCard(
                     color = if (isPlayable) Color.White else Color.White.copy(alpha = 0.72f),
                     fontSize = 11.sp,
                     modifier = Modifier.padding(start = 3.dp),
+                )
+            }
+
+            // Cancel / Dismiss badge
+            Box(
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.1f))
+                    .clickable(enabled = visible) { onDismiss() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(Res.string.player_next_episode_dismiss),
+                    tint = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.size(14.dp),
                 )
             }
         }

@@ -79,6 +79,9 @@ internal class NativePlayerController(
 
         @Volatile
         var rememberedResizeMode: PlayerResizeMode = PlayerResizeMode.Fit
+
+        @Volatile
+        var rememberedGlslShaders: String = ""
     }
 
     private data class ReleaseCallback(
@@ -354,6 +357,9 @@ internal class NativePlayerController(
                         applyRememberedVolume()
                         updateControls(controlsState)
                         setResizeMode(rememberedResizeMode)
+                        if (rememberedGlslShaders.isNotEmpty()) {
+                            setGlslShaders(rememberedGlslShaders)
+                        }
                         if (currentNowPlayingTitle.isNotEmpty() || currentArtworkUrl.isNotEmpty()) {
                             setNowPlayingMetadata(currentNowPlayingTitle, currentNowPlayingSubtitle, currentArtworkUrl)
                         }
@@ -971,6 +977,17 @@ internal class NativePlayerController(
         handle.takeIf { it != 0L }?.let { NativePlayerBridge.seekBy(it, offsetMs) }
     }
 
+    fun setGlslShaders(shaderList: String) {
+        rememberedGlslShaders = shaderList
+        val current = handle.takeIf { it != 0L } ?: return
+        runCatching { NativePlayerBridge.setGlslShaders(current, shaderList) }
+            .onFailure { error ->
+                if (error !is UnsatisfiedLinkError) {
+                    log.w(error) { "setGlslShaders failed handle=$current" }
+                }
+            }
+    }
+
     override fun retry() {
         val pending = pendingSource ?: return
         attach(
@@ -1552,6 +1569,12 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
         appendJsonField("nextEpisodeActionLabel", nextEpisodeActionLabel)
         append(',')
         appendJsonField("nextEpisodePlayable", nextEpisodePlayable)
+        append(',')
+        appendJsonField("autoPlayNextEpisodeEnabled", autoPlayNextEpisodeEnabled)
+        append(',')
+        appendJsonField("autoPlayNextEpisodeLabel", autoPlayNextEpisodeLabel)
+        append(',')
+        appendJsonField("nextEpisodeDismissLabel", nextEpisodeDismissLabel)
         append(',')
         appendJsonField("showSubmitIntro", showSubmitIntro)
         append(',')

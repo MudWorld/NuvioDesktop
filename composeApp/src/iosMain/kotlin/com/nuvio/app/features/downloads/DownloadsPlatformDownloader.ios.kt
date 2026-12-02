@@ -127,9 +127,24 @@ internal actual object DownloadsPlatformDownloader {
             val downloadsDirectory = downloadsDirectoryPath()
             val destinationPath = "$downloadsDirectory/${request.destinationFileName}"
             val tempPath = "$downloadsDirectory/${request.destinationFileName}.part"
+            val hlsPartsPath = "$downloadsDirectory/${request.destinationFileName}.hls_parts"
 
             try {
                 DownloadSubtitles.prepare(request.item, NSURL.fileURLWithPath(destinationPath).absoluteString!!)
+                if (HlsPlaylistParser.isHlsUrl(request.sourceUrl)) {
+                    val finalSize = downloadHlsParallelIos(
+                        sourceUrl = request.sourceUrl,
+                        sourceHeaders = request.sourceHeaders,
+                        partsDir = hlsPartsPath,
+                        tempPath = tempPath,
+                        destinationPath = destinationPath,
+                        onAttachCleanup = { cleanup -> handle.attachCleanup(cleanup) },
+                        onProgress = onProgress,
+                    )
+                    val localFileUri = NSURL.fileURLWithPath(destinationPath).absoluteString ?: "file://$destinationPath"
+                    onSuccess(localFileUri, finalSize)
+                    return@launch
+                }
                 var resumeFromBytes = fileSizeOrNull(tempPath)?.coerceAtLeast(0L) ?: 0L
 
                 var attemptedRangeRequest = resumeFromBytes > 0L
@@ -213,7 +228,9 @@ internal actual object DownloadsPlatformDownloader {
     actual fun removePartialFile(destinationFileName: String): Boolean {
         val destinationPath = "${downloadsDirectoryPath()}/$destinationFileName"
         DownloadSubtitleStorage(NSURL.fileURLWithPath(destinationPath).absoluteString!!).remove()
-        return removePathIfExists("$destinationPath.part")
+        val partRemoved = removePathIfExists("$destinationPath.part")
+        val hlsRemoved = removePathIfExists("$destinationPath.hls_parts")
+        return partRemoved && hlsRemoved
     }
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {
@@ -250,10 +267,15 @@ private class IosDownloadsTaskHandle(
 ) : DownloadsTaskHandle {
     private var task: NSURLSessionTask? = null
     private var session: NSURLSession? = null
+    private var cleanupCallback: (() -> Unit)? = null
 
     fun attach(task: NSURLSessionTask, session: NSURLSession) {
         this.task = task
         this.session = session
+    }
+
+    fun attachCleanup(cleanup: () -> Unit) {
+        this.cleanupCallback = cleanup
     }
 
     override fun cancel() {
@@ -262,6 +284,8 @@ private class IosDownloadsTaskHandle(
     }
 
     fun cancelNativeTask() {
+        cleanupCallback?.invoke()
+        cleanupCallback = null
         task?.cancel()
         session?.invalidateAndCancel()
         task = null

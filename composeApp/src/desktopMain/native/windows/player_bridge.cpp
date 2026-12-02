@@ -1184,6 +1184,10 @@ public:
         }
     }
 
+    void setGlslShaders(const std::string &shaderList) {
+        setStringProperty("glsl-shaders", shaderList);
+    }
+
     long long durationMs() {
         return (long long)std::llround(doubleProperty("duration", 0.0) * 1000.0);
     }
@@ -2864,6 +2868,12 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setResizeMode(JNIEnv *, jobject, jlong handle, jint mode) {
     auto player = playerFromHandle(handle);
     if (player) player->setResizeMode(mode);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setGlslShaders(JNIEnv *env, jobject, jlong handle, jstring shaderList) {
+    auto player = playerFromHandle(handle);
+    if (player) player->setGlslShaders(jstringToUtf8(env, shaderList));
 }
 
 extern "C" JNIEXPORT jstring JNICALL

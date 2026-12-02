@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.AppPresenceState
 import com.nuvio.app.core.ui.LocalNuvioPlatformDensity
 import com.nuvio.app.core.ui.PresenceSnapshot
+import com.nuvio.app.features.player.desktop.DesktopAnime4kManager
 import com.nuvio.app.features.player.desktop.DesktopHostOs
 import com.nuvio.app.features.player.desktop.DesktopPlayerPictureInPicture
 import com.nuvio.app.features.player.desktop.NativePlayerController
@@ -156,6 +157,7 @@ private fun NativePlayerSurface(
     val playerSettings by PlayerSettingsRepository.uiState.collectAsState()
     val decoderPriority = playerSettings.decoderPriority
     val nvidiaRtxSuperResolutionEnabled = playerSettings.nvidiaRtxSuperResolutionEnabled
+    val desktopAnime4kMode = playerSettings.desktopAnime4kMode
 
     SideEffect {
         onControllerReady(readyController)
@@ -251,6 +253,12 @@ private fun NativePlayerSurface(
 
     LaunchedEffect(controller, resizeMode) {
         controller.setResizeMode(resizeMode)
+    }
+
+    LaunchedEffect(controller, sourceAvailable, desktopAnime4kMode) {
+        if (!sourceAvailable) return@LaunchedEffect
+        val shaderList = DesktopAnime4kManager.resolveShaderList(desktopAnime4kMode)
+        controller.setGlslShaders(shaderList)
     }
 
     LaunchedEffect(controller, playerControlsState) {

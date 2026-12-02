@@ -25,6 +25,8 @@ const toggleIcon = document.getElementById("toggleIcon");
 const toggleLabel = document.getElementById("toggleLabel");
 const nextEpisodeButton = document.getElementById("nextEpisodeButton");
 const nextEpisodeButtonLabel = document.getElementById("nextEpisodeButtonLabel");
+const autoPlayNextButton = document.getElementById("autoPlayNextButton");
+const autoPlayNextLabel = document.getElementById("autoPlayNextLabel");
 const fullscreenButton = document.getElementById("fullscreenButton");
 const pipButton = document.getElementById("pipButton");
 const fullscreenIcon = document.getElementById("fullscreenIcon");
@@ -72,6 +74,7 @@ const nextEpisodeHeader = document.getElementById("nextEpisodeHeader");
 const nextEpisodeTitle = document.getElementById("nextEpisodeTitle");
 const nextEpisodeStatus = document.getElementById("nextEpisodeStatus");
 const nextEpisodeAction = document.getElementById("nextEpisodeAction");
+const nextEpisodeDismiss = document.getElementById("nextEpisodeDismiss");
 const sourcesButton = document.getElementById("sourcesButton");
 const episodesButton = document.getElementById("episodesButton");
 const chaptersButton = document.getElementById("chaptersButton");
@@ -312,6 +315,9 @@ let state = {
   nextEpisodeStatus: "",
   nextEpisodeActionLabel: "Play",
   nextEpisodePlayable: false,
+  autoPlayNextEpisodeEnabled: false,
+  autoPlayNextEpisodeLabel: "Autoplay next episode",
+  nextEpisodeDismissLabel: "Cancel",
   showSubmitIntro: false,
   showVideoSettings: false,
   showSources: false,
@@ -2490,6 +2496,11 @@ const renderNativePlaybackPrompts = () => {
   nextEpisodeStatus.textContent = state.nextEpisodeStatus || "";
   nextEpisodeStatus.hidden = !state.nextEpisodeStatus;
   nextEpisodeAction.textContent = state.nextEpisodeActionLabel || "Play";
+  if (nextEpisodeDismiss) {
+    const dismissLabel = state.nextEpisodeDismissLabel || "Cancel";
+    nextEpisodeDismiss.setAttribute("aria-label", dismissLabel);
+    nextEpisodeDismiss.setAttribute("title", dismissLabel);
+  }
   nextEpisodeCard.setAttribute("aria-hidden", showNextEpisode ? "false" : "true");
   nextEpisodeCard.classList.toggle("visible", showNextEpisode);
   nextEpisodeCard.classList.toggle("playable", Boolean(state.nextEpisodePlayable));
@@ -2709,6 +2720,16 @@ const renderChrome = () => {
     nextEpisodeButton.setAttribute("aria-label", nextLabel);
     nextEpisodeButton.setAttribute("title", nextLabel);
     if (nextEpisodeButtonLabel) nextEpisodeButtonLabel.textContent = nextLabel;
+  }
+  if (autoPlayNextButton) {
+    autoPlayNextButton.hidden = !state.showEpisodes;
+    const enabled = Boolean(state.autoPlayNextEpisodeEnabled);
+    const label = state.autoPlayNextEpisodeLabel || "Autoplay";
+    autoPlayNextButton.classList.toggle("active", enabled);
+    autoPlayNextButton.setAttribute("aria-pressed", enabled ? "true" : "false");
+    autoPlayNextButton.setAttribute("aria-label", label);
+    autoPlayNextButton.setAttribute("title", label);
+    if (autoPlayNextLabel) autoPlayNextLabel.textContent = "Autoplay";
   }
   syncFullscreenButtons();
   backButton.setAttribute("aria-label", state.closeLabel || "Close player");
@@ -3372,6 +3393,23 @@ nextEpisodeCard.addEventListener("click", event => {
     send("playNextEpisode", 0);
   }
 });
+
+nextEpisodeCard.addEventListener("keydown", event => {
+  if (event.code === "Enter" || event.code === "Space") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (state.nextEpisodePlayable) {
+      send("playNextEpisode", 0);
+    }
+  }
+});
+
+if (nextEpisodeDismiss) {
+  nextEpisodeDismiss.addEventListener("click", event => {
+    event.stopPropagation();
+    send("dismissNextEpisode", 0);
+  });
+}
 
 seek.addEventListener("input", () => {
   noteChromeActivity();

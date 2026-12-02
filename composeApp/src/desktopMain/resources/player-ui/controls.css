@@ -674,6 +674,9 @@ button:disabled {
   width: min(292px, calc(100vw - (var(--hp) * 2)));
   display: flex;
   align-items: center;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
   padding: 8px 9px;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, .12);
@@ -790,6 +793,31 @@ button:disabled {
   width: 13px;
   height: 13px;
   color: inherit;
+}
+
+.next-episode-dismiss {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  margin-left: 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .1);
+  color: rgba(255, 255, 255, .82);
+  border: none;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.next-episode-dismiss:hover {
+  background: rgba(255, 255, 255, .22);
+  color: #fff;
+}
+
+.next-episode-dismiss svg {
+  width: 13px;
+  height: 13px;
 }
 
 @media (min-width: 768px) {
@@ -927,6 +955,7 @@ button:disabled {
 .player.pip-mode [data-command="sources"],
 .player.pip-mode [data-command="episodes"],
 .player.pip-mode [data-command="playNextEpisode"],
+.player.pip-mode [data-command="toggleAutoPlayNextEpisode"],
 .player.pip-mode .next-episode-card,
 .player.pip-mode .skip-prompt,
 .player.pip-mode .parental-guide,
@@ -1941,6 +1970,11 @@ button:disabled {
 
 .action.playback-action:hover {
   background: var(--theme-accent-strong);
+}
+
+.action.active {
+  color: var(--theme-accent);
+  background: var(--theme-selected-surface);
 }
 
 @media (min-width: 761px) {

@@ -38,6 +38,8 @@ object SkipIntroRepository {
         season: Int,
         episode: Int,
         requireSkipIntroEnabled: Boolean = true,
+        tmdbId: String? = null,
+        title: String? = null,
     ): List<SkipInterval> = coroutineScope {
         if (imdbId == null) return@coroutineScope emptyList()
         val settings = PlayerSettingsRepository.uiState.value
@@ -49,10 +51,15 @@ object SkipIntroRepository {
         val introDbDeferred = async {
             if (introDbConfigured) fetchFromIntroDb(imdbId, season, episode) else emptyList()
         }
-        // Resolve IMDB -> season-specific MAL/AniList via Simkl full_anime_seasons
+        // Resolve IMDB -> season-specific MAL/AniList via Simkl full_anime_seasons, with keyless ARM/Jikan fallback
         val simklIdsDeferred = async { SimklIdResolver.resolveIdsForImdbEpisode(imdbId, season, episode) }
         val simklIds = simklIdsDeferred.await()
-        val malId = simklIds?.mal
+        val malId = simklIds?.mal ?: AnimeMalIdResolver.resolveMalId(
+            imdbId = imdbId,
+            tmdbId = tmdbId,
+            title = title,
+            season = season,
+        )
         val anilistId = simklIds?.anilist
 
         // Remap the TVDB episode number to the anime-entry-local episode number.
@@ -75,6 +82,43 @@ object SkipIntroRepository {
             animeSkipDeferred.await(),
             aniSkipDeferred.await(),
         ).also { cache[cacheKey] = it }
+    }
+
+    suspend fun getSkipIntervalsForTmdb(
+        tmdbId: String,
+        season: Int,
+        episode: Int,
+        requireSkipIntroEnabled: Boolean = true,
+        imdbId: String? = null,
+        title: String? = null,
+    ): List<SkipInterval> = coroutineScope {
+        val settings = PlayerSettingsRepository.uiState.value
+        if (requireSkipIntroEnabled && !settings.skipIntroEnabled) return@coroutineScope emptyList()
+
+        val cacheKey = "tmdb:$tmdbId:$season:$episode"
+        cache[cacheKey]?.let { return@coroutineScope it }
+
+        val resolvedImdb = imdbId?.takeIf { it.startsWith("tt", ignoreCase = true) }
+            ?: tmdbId.toIntOrNull()?.let { TmdbService.tmdbToImdb(it, "series") }
+        if (resolvedImdb != null) {
+            return@coroutineScope getSkipIntervals(
+                imdbId = resolvedImdb,
+                season = season,
+                episode = episode,
+                requireSkipIntroEnabled = requireSkipIntroEnabled,
+                tmdbId = tmdbId,
+                title = title,
+            ).also { cache[cacheKey] = it }
+        }
+
+        val malId = AnimeMalIdResolver.resolveMalId(
+            imdbId = null,
+            tmdbId = tmdbId,
+            title = title,
+            season = season,
+        )
+        val aniSkip = if (malId != null) fetchFromAniSkip(malId, episode) else emptyList()
+        return@coroutineScope aniSkip.also { cache[cacheKey] = it }
     }
 
     suspend fun getSkipIntervalsForMal(
