@@ -105,10 +105,16 @@ object ThemeSettingsRepository {
         _desktopNavigationLayout.value = DesktopNavigationLayout.fromName(
             ThemeSettingsStorage.loadDesktopNavigationLayout(),
         )
-        val appLanguage = AppLanguage.fromCode(ThemeSettingsStorage.loadSelectedAppLanguage())
+        val storedAppLanguageCode = ThemeSettingsStorage.loadSelectedAppLanguage()
+        val storedSourceMode = SourceLanguageMode.fromCodeOrNull(ThemeSettingsStorage.loadSourceLanguageMode())
+        val appLanguage = when {
+            storedAppLanguageCode != null -> AppLanguage.fromCode(storedAppLanguageCode)
+            storedSourceMode == SourceLanguageMode.ENGLISH_ONLY -> AppLanguage.ENGLISH
+            storedSourceMode == SourceLanguageMode.GERMAN_ONLY -> AppLanguage.GERMAN
+            else -> AppLanguage.DEVICE
+        }
         ThemeSettingsStorage.applySelectedAppLanguage(appLanguage.code)
         _selectedAppLanguage.value = appLanguage
-        val storedSourceMode = SourceLanguageMode.fromCodeOrNull(ThemeSettingsStorage.loadSourceLanguageMode())
         _sourceLanguageMode.value = storedSourceMode ?: SourceLanguageMode.defaultForAppLanguage(appLanguage)
         _navBarGlowEnabled.value = ThemeSettingsStorage.loadNavBarGlowEnabled() ?: true
         _navBarStyle.value = NavBarStyle.fromKey(ThemeSettingsStorage.loadNavBarStyle())
@@ -186,9 +192,18 @@ object ThemeSettingsRepository {
 
     fun setSourceLanguageMode(mode: SourceLanguageMode) {
         ensureLoaded()
-        if (_sourceLanguageMode.value == mode) return
-        ThemeSettingsStorage.saveSourceLanguageMode(mode.code)
-        _sourceLanguageMode.value = mode
+        if (_sourceLanguageMode.value != mode) {
+            ThemeSettingsStorage.saveSourceLanguageMode(mode.code)
+            _sourceLanguageMode.value = mode
+        }
+        val syncedAppLanguage = when (mode) {
+            SourceLanguageMode.ENGLISH_ONLY -> AppLanguage.ENGLISH
+            SourceLanguageMode.GERMAN_ONLY -> AppLanguage.GERMAN
+            SourceLanguageMode.BOTH -> null
+        }
+        if (syncedAppLanguage != null && _selectedAppLanguage.value != syncedAppLanguage) {
+            setAppLanguage(syncedAppLanguage)
+        }
     }
 
     fun setNavBarStyle(style: NavBarStyle) {
