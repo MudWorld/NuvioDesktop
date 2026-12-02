@@ -326,8 +326,10 @@ actual object PluginRepository {
     actual fun getEnabledScrapersForType(type: String): List<PluginScraper> {
         initialize()
         if (!_uiState.value.pluginsEnabled) return emptyList()
+        val sourceMode = com.nuvio.app.features.settings.ThemeSettingsRepository.effectiveSourceLanguageMode()
         return _uiState.value.scrapers.filter { scraper ->
             scraper.enabled && scraper.supportsType(type) &&
+                sourceMode.matchesScraper(scraper.contentLanguage) &&
                 !com.nuvio.app.features.watchparty.ProviderStatusRepository.isDown(scraper.id, scraper.repositoryUrl)
         }
     }

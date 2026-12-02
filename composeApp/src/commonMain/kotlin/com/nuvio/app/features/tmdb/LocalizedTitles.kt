@@ -31,6 +31,12 @@ object LocalizedTitles {
     private val mutex = Mutex()
     private val requests = Semaphore(16)
     private var cache: MutableMap<String, String>? = null
+    private var cacheLanguage: String? = null
+
+    fun clearCache() {
+        cache = null
+        cacheLanguage = null
+    }
 
     private fun settingsOrNull(): TmdbSettings? {
         val settings = TmdbSettingsRepository.snapshot()
@@ -52,10 +58,13 @@ object LocalizedTitles {
     }
 
     private fun loadCache(language: String): MutableMap<String, String> {
-        cache?.let { return it }
+        if (cacheLanguage == language) {
+            cache?.let { return it }
+        }
         val raw = runCatching { StreamLinkCacheStorage.loadEntry("${CACHE_KEY}_$language") }.getOrNull()
         val map = raw?.let { runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull() }.orEmpty().toMutableMap()
         cache = map
+        cacheLanguage = language
         return map
     }
 
