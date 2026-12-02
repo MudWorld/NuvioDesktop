@@ -104,15 +104,20 @@ internal fun AppEnvironment(content: @Composable () -> Unit) {
     }.collectAsStateWithLifecycle()
 
     val customThemeColors by ThemeSettingsRepository.customThemeColors.collectAsStateWithLifecycle()
+    val selectedAppLanguage by remember {
+        ThemeSettingsRepository.selectedAppLanguage
+    }.collectAsStateWithLifecycle()
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        NuvioTheme(
-            appTheme = selectedTheme,
-            amoled = amoledEnabled,
-            customThemeColors = customThemeColors,
-            desktopUiScale = desktopUiScaleForWindow(maxWidth.value, maxHeight.value),
-        ) {
-            content()
+    androidx.compose.runtime.key(selectedAppLanguage) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            NuvioTheme(
+                appTheme = selectedTheme,
+                amoled = amoledEnabled,
+                customThemeColors = customThemeColors,
+                desktopUiScale = desktopUiScaleForWindow(maxWidth.value, maxHeight.value),
+            ) {
+                content()
+            }
         }
     }
 }
