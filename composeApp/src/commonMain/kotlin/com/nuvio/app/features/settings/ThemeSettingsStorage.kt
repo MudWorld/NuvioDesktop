@@ -18,6 +18,7 @@ internal expect object ThemeSettingsStorage {
     fun applySelectedAppLanguage(languageCode: String)
     fun loadSourceLanguageMode(): String?
     fun saveSourceLanguageMode(modeCode: String)
+    fun requestAppRestartForLanguageChange()
     fun loadNavBarStyle(): String?
     fun saveNavBarStyle(styleKey: String)
     fun loadNavBarGlowEnabled(): Boolean?

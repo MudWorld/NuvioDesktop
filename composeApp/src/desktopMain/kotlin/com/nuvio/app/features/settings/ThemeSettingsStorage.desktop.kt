@@ -95,6 +95,8 @@ internal actual object ThemeSettingsStorage {
         store.putString(sourceLanguageModeKey, modeCode)
     }
 
+    actual fun requestAppRestartForLanguageChange() = Unit
+
     actual fun loadNavBarStyle(): String? =
         store.getString(ProfileScopedKey.of(navBarStyleKey))
 

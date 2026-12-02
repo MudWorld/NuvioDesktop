@@ -7,6 +7,7 @@ import androidx.compose.ui.window.ComposeUIViewController
 import com.nuvio.app.core.ui.LocalFold
 import com.nuvio.app.core.ui.LocalVerticalBarPadding
 import com.nuvio.app.core.ui.NativeProfileSwitcherController
+import com.nuvio.app.features.settings.ThemeSettingsRepository
 import com.nuvio.app.navigation.AppRoute
 import platform.UIKit.UIColor
 import platform.UIKit.UIViewController
@@ -109,7 +110,9 @@ private fun nuvioComposeViewController(
     verticalBar: VerticalBar = VerticalBar(),
     hinge: Hinge = Hinge(),
     content: @androidx.compose.runtime.Composable () -> Unit,
-): UIViewController = ComposeUIViewController(
+): UIViewController {
+    ThemeSettingsRepository.ensureLoaded()
+    return ComposeUIViewController(
     configure = { onFocusBehavior = OnFocusBehavior.DoNothing },
     content = {
         CompositionLocalProvider(
@@ -120,4 +123,5 @@ private fun nuvioComposeViewController(
     },
 ).apply {
     view.backgroundColor = nuvioBackgroundColor
+}
 }

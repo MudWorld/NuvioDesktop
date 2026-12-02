@@ -145,6 +145,8 @@ actual object ThemeSettingsStorage {
             ?.apply()
     }
 
+    actual fun requestAppRestartForLanguageChange() = Unit
+
     actual fun loadNavBarStyle(): String? =
         preferences?.getString(ProfileScopedKey.of(NAV_BAR_STYLE_KEY), null)
 
