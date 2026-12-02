@@ -22,7 +22,6 @@ import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSLock
-import platform.Foundation.NSMutableData
 import platform.Foundation.NSMutableURLRequest
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
@@ -33,7 +32,6 @@ import platform.Foundation.NSURLSessionConfiguration
 import platform.Foundation.NSURLSessionDataDelegateProtocol
 import platform.Foundation.NSURLSessionDataTask
 import platform.Foundation.NSURLSessionTask
-import platform.Foundation.appendData
 import platform.Foundation.setHTTPMethod
 import platform.Foundation.setValue
 import platform.Foundation.timeIntervalSince1970
@@ -45,6 +43,7 @@ import platform.posix.fopen
 import platform.posix.fread
 import platform.posix.fseek
 import platform.posix.ftell
+import platform.posix.fwrite
 import platform.posix.memcpy
 import platform.posix.rewind
 
@@ -300,19 +299,36 @@ private suspend fun fetchBytesOnceIos(
 
 private class IosHlsPendingTransfer {
     var statusCode: Int = 200
-    val buffer: NSMutableData = NSMutableData()
+    val chunks: MutableList<ByteArray> = ArrayList()
+    var totalSize: Int = 0
     val deferred: CompletableDeferred<ByteArray> = CompletableDeferred()
+
+    fun append(chunk: ByteArray) {
+        if (chunk.isEmpty()) return
+        chunks.add(chunk)
+        totalSize += chunk.size
+    }
+
+    fun toByteArray(): ByteArray {
+        val out = ByteArray(totalSize)
+        var offset = 0
+        for (chunk in chunks) {
+            chunk.copyInto(out, destinationOffset = offset)
+            offset += chunk.size
+        }
+        return out
+    }
 }
 
 @OptIn(ExperimentalForeignApi::class)
 private class IosHlsSessionDelegate : NSObject(), NSURLSessionDataDelegateProtocol {
     private val lock = NSLock()
-    private val transfers = HashMap<ULong, IosHlsPendingTransfer>()
+    private val transfers = HashMap<Long, IosHlsPendingTransfer>()
 
     fun register(task: NSURLSessionDataTask): CompletableDeferred<ByteArray> {
         val transfer = IosHlsPendingTransfer()
         lock.lock()
-        transfers[task.taskIdentifier] = transfer
+        transfers[task.taskIdentifier.toLong()] = transfer
         lock.unlock()
         return transfer.deferred
     }
@@ -333,7 +349,7 @@ private class IosHlsSessionDelegate : NSObject(), NSURLSessionDataDelegateProtoc
     ) {
         val code = (didReceiveResponse as? NSHTTPURLResponse)?.statusCode?.toInt() ?: 200
         lock.lock()
-        val transfer = transfers[dataTask.taskIdentifier]
+        val transfer = transfers[dataTask.taskIdentifier.toLong()]
         if (transfer != null) {
             transfer.statusCode = code
         }
@@ -347,9 +363,9 @@ private class IosHlsSessionDelegate : NSObject(), NSURLSessionDataDelegateProtoc
         didReceiveData: NSData,
     ) {
         lock.lock()
-        val transfer = transfers[dataTask.taskIdentifier]
+        val transfer = transfers[dataTask.taskIdentifier.toLong()]
         lock.unlock()
-        transfer?.buffer?.appendData(didReceiveData)
+        transfer?.append(didReceiveData.nsDataToByteArray())
     }
 
     override fun URLSession(
@@ -358,7 +374,7 @@ private class IosHlsSessionDelegate : NSObject(), NSURLSessionDataDelegateProtoc
         didCompleteWithError: NSError?,
     ) {
         lock.lock()
-        val transfer = transfers.remove(task.taskIdentifier)
+        val transfer = transfers.remove(task.taskIdentifier.toLong())
         lock.unlock()
         if (transfer == null) return
 
@@ -374,7 +390,7 @@ private class IosHlsSessionDelegate : NSObject(), NSURLSessionDataDelegateProtoc
             )
             return
         }
-        transfer.deferred.complete(transfer.buffer.nsDataToByteArray())
+        transfer.deferred.complete(transfer.toByteArray())
     }
 }
 
@@ -403,7 +419,7 @@ private fun writeAtomicIos(targetPath: String, bytes: ByteArray) {
     if (NSFileManager.defaultManager.fileExistsAtPath(targetPath)) {
         NSFileManager.defaultManager.removeItemAtPath(targetPath, null)
     }
-    if (!NSFileManager.defaultManager.moveItemAtPath(tmpPath, targetPath, null)) {
+    if (!NSFileManager.defaultManager.moveItemAtPath(srcPath = tmpPath, toPath = targetPath, error = null)) {
         error("Segment konnte nicht gespeichert werden")
     }
 }
@@ -423,9 +439,9 @@ private fun writeBytesToOpenFile(file: kotlinx.cinterop.CPointer<platform.posix.
 private fun readBytesIos(path: String): ByteArray? {
     val file = fopen(path, "rb") ?: return null
     return try {
-        if (fseek(file, 0, SEEK_END) != 0) return null
+        if (fseek(file, 0L, SEEK_END) != 0) return null
         val size = ftell(file)
-        if (size < 0L || size > Int.MAX_VALUE) return null
+        if (size < 0L || size > Int.MAX_VALUE.toLong()) return null
         rewind(file)
         val result = ByteArray(size.toInt())
         if (result.isNotEmpty()) {
