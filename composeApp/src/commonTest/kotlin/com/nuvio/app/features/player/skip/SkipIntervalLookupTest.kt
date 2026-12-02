@@ -38,8 +38,17 @@ class SkipIntervalLookupTest {
     }
 
     @Test
+    fun resolvesTmdbEpisodeFromPlayerMetadata() {
+        assertEquals(
+            SkipIntervalLookup.Tmdb("123", season = 1, episode = 2),
+            resolveSkipIntervalLookup("tmdb:123", season = 1, episode = 2),
+        )
+    }
+
+    @Test
     fun rejectsUnsupportedOrIncompleteIds() {
-        assertNull(resolveSkipIntervalLookup("tmdb:123", season = 1, episode = 2))
+        assertNull(resolveSkipIntervalLookup("anidb:123", season = 1, episode = 2))
+        assertNull(resolveSkipIntervalLookup("tmdb:abc", season = 1, episode = 2))
         assertNull(resolveSkipIntervalLookup("mal:62322", season = 1, episode = null))
     }
 }
