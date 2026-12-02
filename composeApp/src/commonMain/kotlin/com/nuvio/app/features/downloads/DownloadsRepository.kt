@@ -273,11 +273,17 @@ object DownloadsRepository {
                 val downloadable = state.groups.flatMap { it.streams }
                     .filter { it.playableDirectUrl?.isSupportedDownloadUrl() == true }
                 val ranked = selector.rank(downloadable, seriesKey)
-                    .filter { selector.format(it) != com.nuvio.app.features.streams.SmartStreamSelector.Format.HLS }
                     .filter { urlHost(it.playableDirectUrl) !in request.excludeHosts }
                 if (ranked.isNotEmpty() && (!loading || attempt >= 40)) {
+                    val mp4Candidates = ranked.filter {
+                        selector.format(it) != com.nuvio.app.features.streams.SmartStreamSelector.Format.HLS
+                    }
+                    if (mp4Candidates.isNotEmpty()) {
+                        lastDownloadCandidates = mp4Candidates
+                        return DownloadSpeedTest.pickFastest(mp4Candidates)
+                    }
                     lastDownloadCandidates = ranked
-                    return DownloadSpeedTest.pickFastest(ranked)
+                    return ranked.first()
                 }
                 if (!loading && attempt > 10) return null
                 if (_resolving.value.none { it.value == request }) return null
