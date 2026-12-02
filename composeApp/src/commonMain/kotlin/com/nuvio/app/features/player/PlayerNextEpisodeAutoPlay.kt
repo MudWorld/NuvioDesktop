@@ -32,10 +32,12 @@ internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
         !initialSeekApplied || isScrubbingTimeline || errorMessage != null ||
         isShortPlaceholderDuration(playbackSnapshot.durationMs)
     ) return false
-    // Preload: trigger source fetch before the button appears
+    // Preload: trigger source fetch at 70% of the episode or shortly before the card appears
     if (playerSettingsUiState.preloadNextEpisodeSources && !nextEpisodePreloadTriggered && nextEpisodeInfo != null) {
         val preloadLeadMs = maxOf(playerSettingsUiState.streamAutoPlayTimeoutSeconds.toLong() * 1_000L, 10_000L)
             .coerceAtMost(30_000L)
+        val shouldPreloadByProgress = playbackSnapshot.durationMs >= 60_000L &&
+            playbackSnapshot.positionMs >= (playbackSnapshot.durationMs * 0.70).toLong()
         val shouldPreloadByCard = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
             positionMs = playbackSnapshot.positionMs + preloadLeadMs,
             durationMs = playbackSnapshot.durationMs,
@@ -46,7 +48,7 @@ internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
         )
         val shouldPreloadByEnd = playbackSnapshot.durationMs > 0L &&
             (playbackSnapshot.durationMs - playbackSnapshot.positionMs) <= preloadLeadMs
-        if (shouldPreloadByCard || shouldPreloadByEnd) {
+        if (shouldPreloadByProgress || shouldPreloadByCard || shouldPreloadByEnd) {
             preloadNextEpisodeSources()
         }
     }

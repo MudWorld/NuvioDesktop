@@ -588,11 +588,27 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             return@LaunchedEffect
         }
 
+        val tmdbFromContent = listOfNotNull(parentMetaId, activeVideoId)
+            .firstNotNullOfOrNull { raw ->
+                val trimmed = raw.trim()
+                when {
+                    trimmed.startsWith("tmdb:", ignoreCase = true) ->
+                        trimmed.split(':').getOrNull(1)?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+                    trimmed.all(Char::isDigit) && trimmed.isNotEmpty() -> trimmed
+                    else -> null
+                }
+            }
         val lookup = resolveSkipIntervalLookup(
             videoId = activeVideoId,
             season = activeSeasonNumber,
             episode = activeEpisodeNumber,
-        ) ?: return@LaunchedEffect
+        ) ?: tmdbFromContent?.takeIf { activeSeasonNumber != null && activeEpisodeNumber != null }?.let { tmdbId ->
+            SkipIntervalLookup.Tmdb(
+                tmdbId = tmdbId,
+                season = activeSeasonNumber!!,
+                episode = activeEpisodeNumber!!,
+            )
+        } ?: return@LaunchedEffect
 
         launch {
             val imdbFromContent = parentMetaId.takeIf { it.startsWith("tt") }
@@ -605,6 +621,15 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                     imdbId = lookup.imdbId,
                     season = lookup.season,
                     episode = lookup.episode,
+                    tmdbId = tmdbFromContent,
+                    title = title,
+                )
+                is SkipIntervalLookup.Tmdb -> SkipIntroRepository.getSkipIntervalsForTmdb(
+                    tmdbId = lookup.tmdbId,
+                    season = lookup.season,
+                    episode = lookup.episode,
+                    imdbId = imdbFromContent,
+                    title = title,
                 )
                 is SkipIntervalLookup.Mal -> SkipIntroRepository.getSkipIntervalsForMal(
                     malId = lookup.malId,

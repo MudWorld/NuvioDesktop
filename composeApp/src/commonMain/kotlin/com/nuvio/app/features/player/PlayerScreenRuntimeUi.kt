@@ -57,6 +57,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import nuvio.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 private val playerControlsLog = Logger.withTag("PlayerControls")
@@ -503,6 +504,9 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
             stringResource(Res.string.player_next_episode_unaired)
         },
         nextEpisodePlayable = nextEpisodeInfo?.hasAired == true,
+        autoPlayNextEpisodeEnabled = playerSettingsUiState.streamAutoPlayNextEpisodeEnabled,
+        autoPlayNextEpisodeLabel = stringResource(Res.string.player_autoplay_next_episode_toggle),
+        nextEpisodeDismissLabel = stringResource(Res.string.player_next_episode_dismiss),
     )
     val gestureCallbacks = rememberSurfaceGestureCallbacks()
     val fold = LocalFold.current?.takeIf { !isInPip }
@@ -1070,6 +1074,21 @@ private fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: D
             if (nextEpisodeInfo?.hasAired == true && !nextEpisodeAutoPlaySearching && nextEpisodeAutoPlayCountdown == null) {
                 if (!partyBlocksControl()) playNextEpisode()
             }
+        }
+        "toggleAutoPlayNextEpisode" -> {
+            val next = !playerSettingsUiState.streamAutoPlayNextEpisodeEnabled
+            PlayerSettingsRepository.setStreamAutoPlayNextEpisodeEnabled(next)
+            scope.launch {
+                playerNotificationMessage = getString(
+                    if (next) Res.string.player_autoplay_next_episode_on else Res.string.player_autoplay_next_episode_off,
+                )
+                playerNotificationToken += 1L
+            }
+        }
+        "dismissNextEpisode" -> {
+            cancelNextEpisodeAutoPlay()
+            nextEpisodeCardDismissed = true
+            showNextEpisodeCard = false
         }
         "enableP2pForPlayerControls" -> enableP2pForPlayerControls()
         "cancelP2pForPlayerControls" -> {
