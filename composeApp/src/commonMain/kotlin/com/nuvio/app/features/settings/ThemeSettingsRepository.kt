@@ -175,6 +175,12 @@ object ThemeSettingsRepository {
         com.nuvio.app.features.watchprogress.ContinueWatchingEnrichmentCache.clearAll(
             com.nuvio.app.features.profiles.ProfileRepository.activeProfileId,
         )
+        com.nuvio.app.features.home.HomeRepository.clear()
+        com.nuvio.app.features.addons.AddonRepository.initialize()
+        com.nuvio.app.features.home.HomeRepository.refresh(
+            com.nuvio.app.features.addons.AddonRepository.uiState.value.addons,
+            force = true,
+        )
     }
 
     fun setSourceLanguageMode(mode: SourceLanguageMode) {

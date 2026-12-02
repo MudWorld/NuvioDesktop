@@ -40,6 +40,7 @@ object TmdbSettingsRepository {
     fun snapshot(): TmdbSettings {
         ensureLoaded()
         val base = _uiState.value
+        com.nuvio.app.features.settings.ThemeSettingsRepository.ensureLoaded()
         val appLanguage = com.nuvio.app.features.settings.ThemeSettingsRepository.selectedAppLanguage.value
         return when (appLanguage) {
             com.nuvio.app.features.settings.AppLanguage.ENGLISH -> base.copy(language = "en")

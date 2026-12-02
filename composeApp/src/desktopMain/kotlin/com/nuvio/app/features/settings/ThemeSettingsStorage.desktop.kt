@@ -79,7 +79,6 @@ internal actual object ThemeSettingsStorage {
 
     actual fun loadSelectedAppLanguage(): String? =
         store.getString(selectedAppLanguageKey)
-            ?: Locale.getDefault().toLanguageTag().takeIf { it.isNotBlank() }
 
     actual fun saveSelectedAppLanguage(languageCode: String) {
         store.putString(selectedAppLanguageKey, languageCode)
