@@ -188,6 +188,7 @@ object ThemeSettingsRepository {
             com.nuvio.app.features.addons.AddonRepository.uiState.value.addons,
             force = true,
         )
+        ThemeSettingsStorage.requestAppRestartForLanguageChange()
     }
 
     fun setSourceLanguageMode(mode: SourceLanguageMode) {

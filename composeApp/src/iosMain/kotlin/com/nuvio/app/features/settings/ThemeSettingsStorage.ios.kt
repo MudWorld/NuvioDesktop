@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import platform.Foundation.NSUserDefaults
+import platform.posix.exit
 
 actual object ThemeSettingsStorage {
     private const val selectedThemeKey = "selected_theme"
@@ -109,6 +110,7 @@ actual object ThemeSettingsStorage {
 
     actual fun saveSelectedAppLanguage(languageCode: String) {
         NSUserDefaults.standardUserDefaults.setObject(languageCode, forKey = selectedAppLanguageKey)
+        NSUserDefaults.standardUserDefaults.synchronize()
     }
 
     actual fun applySelectedAppLanguage(languageCode: String) {
@@ -133,6 +135,13 @@ actual object ThemeSettingsStorage {
 
     actual fun saveSourceLanguageMode(modeCode: String) {
         NSUserDefaults.standardUserDefaults.setObject(modeCode, forKey = sourceLanguageModeKey)
+        NSUserDefaults.standardUserDefaults.synchronize()
+    }
+
+    /** iOS apps cannot relaunch themselves: close cleanly so AppleLanguages takes effect on next open. */
+    actual fun requestAppRestartForLanguageChange() {
+        NSUserDefaults.standardUserDefaults.synchronize()
+        exit(0)
     }
 
     actual fun loadNavBarStyle(): String? =
