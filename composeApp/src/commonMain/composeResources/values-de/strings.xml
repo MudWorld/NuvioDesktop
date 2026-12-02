@@ -1301,4 +1301,9 @@
     <string name="settings_playback_anime4k_high_desc">Maximale Anime-Upscaling-Qualität für dedizierte Grafikkarten.</string>
     <string name="settings_playback_anime4k_downloading">Shader werden geladen…</string>
     <string name="settings_playback_anime4k_error">Download fehlgeschlagen (%1$s)</string>
+    <string name="settings_source_language_title">Stream-Quellen (Sprache)</string>
+    <string name="settings_source_language_sheet_title">Sprache der Stream-Quellen</string>
+    <string name="settings_source_language_german_only">Nur Deutsch</string>
+    <string name="settings_source_language_english_only">Nur Englisch</string>
+    <string name="settings_source_language_both">Deutsch &amp; Englisch</string>
 </resources>
