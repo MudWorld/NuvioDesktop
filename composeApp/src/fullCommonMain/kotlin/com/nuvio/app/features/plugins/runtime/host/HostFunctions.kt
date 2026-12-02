@@ -5,6 +5,7 @@ import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.define
 import com.dokar.quickjs.binding.function
+import com.nuvio.app.features.plugins.runtime.PluginAsyncTracker
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
 import kotlinx.coroutines.delay
 
@@ -15,16 +16,32 @@ internal class HostFunctions(
     private val scraperSettingsJson: String,
     private val callArgsJson: String = "{}",
     private val onResult: (String) -> Unit,
+    private val asyncTracker: PluginAsyncTracker = PluginAsyncTracker(),
 ) : HostModule {
     private val log = Logger.withTag("PluginRuntime")
 
     override fun register(runtime: QuickJs) {
         runtime.asyncFunction("__plugin_sleep") { args: Array<Any?> ->
-            val durationMs = (args.getOrNull(0) as? Number)
+            val hasTimerId = args.size >= 2
+            val timerId = if (hasTimerId) (args.getOrNull(0) as? Number)?.toInt() ?: 0 else 0
+            val delayArg = if (hasTimerId) args.getOrNull(1) else args.getOrNull(0)
+            val durationMs = (delayArg as? Number)
                 ?.toLong()
                 ?.coerceIn(0L, MAX_PLUGIN_TIMER_DELAY_MS)
                 ?: 0L
-            delay(durationMs)
+            if (hasTimerId && timerId > 0) {
+                asyncTracker.sleepTimer(timerId, durationMs)
+            } else {
+                delay(durationMs)
+                true
+            }
+        }
+
+        runtime.function("__plugin_cancel_timer") { args ->
+            val timerId = (args.getOrNull(0) as? Number)?.toInt() ?: 0
+            if (timerId > 0) {
+                asyncTracker.cancelTimer(timerId)
+            }
             null
         }
 

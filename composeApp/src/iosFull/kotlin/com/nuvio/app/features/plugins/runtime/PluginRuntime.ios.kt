@@ -10,4 +10,6 @@ import kotlinx.coroutines.IO
 internal val pluginDispatcher: CoroutineDispatcher =
     Dispatchers.IO.limitedParallelism(MAX_CONCURRENT_PLUGINS)
 
-internal fun QuickJs.configurePluginRuntime() = Unit
+internal fun QuickJs.configurePluginRuntime() {
+    evaluationTimeoutMillis = PLUGIN_TIMEOUT_MS
+}
