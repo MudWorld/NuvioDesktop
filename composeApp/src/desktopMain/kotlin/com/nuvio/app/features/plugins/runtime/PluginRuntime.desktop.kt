@@ -6,4 +6,6 @@ import kotlinx.coroutines.Dispatchers
 
 internal val pluginDispatcher: CoroutineDispatcher = Dispatchers.Default
 
-internal fun QuickJs.configurePluginRuntime() = Unit
+internal fun QuickJs.configurePluginRuntime() {
+    evaluationTimeoutMillis = PLUGIN_TIMEOUT_MS
+}

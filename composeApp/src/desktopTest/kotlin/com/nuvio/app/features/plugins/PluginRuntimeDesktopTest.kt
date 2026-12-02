@@ -5,9 +5,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class PluginRuntimeDesktopTest {
     @Test
@@ -68,5 +72,91 @@ class PluginRuntimeDesktopTest {
             assertEquals(1, streams.size)
             assertEquals("https://example.test/$index.mp4", streams.single().url)
         }
+    }
+
+    @Test
+    fun `clearTimeout cancels pending plugin sleep promptly`() = runBlocking {
+        val elapsedMs = withTimeout(5_000L) {
+            val started = kotlin.system.measureTimeMillis {
+                val results = PluginRuntime.executePlugin(
+                    code = """
+                        module.exports.getStreams = async function() {
+                            var id = setTimeout(function() {}, 60000);
+                            clearTimeout(id);
+                            return [{
+                                title: "Cancelled timer stream",
+                                url: "https://example.test/timer.mp4",
+                                provider: "Timer Test"
+                            }];
+                        };
+                    """.trimIndent(),
+                    tmdbId = "603",
+                    mediaType = "movie",
+                    season = null,
+                    episode = null,
+                    scraperId = "desktop-runtime-clear-timeout",
+                )
+                assertEquals(1, results.size)
+                assertEquals("https://example.test/timer.mp4", results.single().url)
+            }
+            started
+        }
+        assertTrue(elapsedMs < 2_000L, "Expected clearTimeout test to finish quickly, took ${elapsedMs}ms")
+    }
+
+    @Test
+    fun `cancelling concurrent plugins with active timers and pauses exits cleanly`() = runBlocking {
+        try {
+            val parent = launch(Dispatchers.Default) {
+                repeat(10) { index ->
+                    launch {
+                        PluginRuntime.executePlugin(
+                            code = """
+                                module.exports.getStreams = async function() {
+                                    await new Promise(function(resolve) {
+                                        setTimeout(resolve, 30000);
+                                    });
+                                    return [];
+                                };
+                            """.trimIndent(),
+                            tmdbId = "603",
+                            mediaType = "movie",
+                            season = null,
+                            episode = null,
+                            scraperId = "desktop-runtime-cancel-$index",
+                        )
+                    }
+                }
+            }
+            delay(150L)
+            PluginRuntime.setSearchPaused(true)
+            parent.cancel()
+            withTimeout(5_000L) {
+                parent.join()
+            }
+        } finally {
+            PluginRuntime.setSearchPaused(false)
+        }
+
+        val followUp = withTimeout(5_000L) {
+            PluginRuntime.executePlugin(
+                code = """
+                    module.exports.getStreams = async function() {
+                        return [{
+                            title: "Follow-up stream",
+                            url: "https://example.test/after-cancel.mp4",
+                            provider: "After Cancel"
+                        }];
+                    };
+                """.trimIndent(),
+                tmdbId = "603",
+                mediaType = "movie",
+                season = null,
+                episode = null,
+                scraperId = "desktop-runtime-after-cancel",
+            )
+        }
+        assertEquals(1, followUp.size)
+        assertEquals("https://example.test/after-cancel.mp4", followUp.single().url)
     }
 }

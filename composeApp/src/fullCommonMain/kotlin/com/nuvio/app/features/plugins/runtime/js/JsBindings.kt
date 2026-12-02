@@ -83,8 +83,8 @@ internal object JsBindings {
                 var id = ++__plugin_timer_id;
                 var args = Array.prototype.slice.call(arguments, 2);
                 __plugin_timers[id] = true;
-                __plugin_sleep(__plugin_delay_value(delay, false)).then(function() {
-                    if (!__plugin_timers[id]) return;
+                __plugin_sleep(id, __plugin_delay_value(delay, false)).then(function(fired) {
+                    if (!fired || !__plugin_timers[id]) return;
                     delete __plugin_timers[id];
                     try { callback.apply(globalThis, args); } catch (error) { __plugin_report_timer_error(error); }
                 }, function(error) {
@@ -95,7 +95,10 @@ internal object JsBindings {
             };
         }
         if (typeof globalThis.clearTimeout === 'undefined') {
-            globalThis.clearTimeout = function(id) { delete __plugin_timers[id]; };
+            globalThis.clearTimeout = function(id) {
+                delete __plugin_timers[id];
+                if (typeof __plugin_cancel_timer === 'function') __plugin_cancel_timer(id);
+            };
         }
         if (typeof globalThis.setInterval === 'undefined') {
             globalThis.setInterval = function(callback, delay) {
@@ -105,8 +108,8 @@ internal object JsBindings {
                 var args = Array.prototype.slice.call(arguments, 2);
                 __plugin_timers[id] = true;
                 function tick() {
-                    __plugin_sleep(duration).then(function() {
-                        if (!__plugin_timers[id]) return;
+                    __plugin_sleep(id, duration).then(function(fired) {
+                        if (!fired || !__plugin_timers[id]) return;
                         try { callback.apply(globalThis, args); } catch (error) { __plugin_report_timer_error(error); }
                         if (__plugin_timers[id]) tick();
                     }, function(error) {
@@ -119,7 +122,10 @@ internal object JsBindings {
             };
         }
         if (typeof globalThis.clearInterval === 'undefined') {
-            globalThis.clearInterval = function(id) { delete __plugin_timers[id]; };
+            globalThis.clearInterval = function(id) {
+                delete __plugin_timers[id];
+                if (typeof __plugin_cancel_timer === 'function') __plugin_cancel_timer(id);
+            };
         }
     """.trimIndent()
 

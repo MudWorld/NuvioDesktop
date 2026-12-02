@@ -96,15 +96,17 @@ internal object PluginRuntime {
         withContext(pluginDispatcher) {
             withTimeout(PLUGIN_TIMEOUT_MS) {
                 val jsRuntime = JsRuntime()
+                val asyncTracker = PluginAsyncTracker()
                 val deferred = CompletableDeferred<String?>()
                 try {
-                    jsRuntime.use {
+                    jsRuntime.use(beforeClose = { asyncTracker.shutdownAndDrain() }) {
                         HostFunctions(
                             scraperId = scraperId,
                             scraperSettingsJson = "{}",
                             onResult = { deferred.complete(it) },
+                            asyncTracker = asyncTracker,
                         ).register(this)
-                        FetchBridge().register(this)
+                        FetchBridge(asyncTracker).register(this)
                         UrlBridge().register(this)
                         CryptoBridge().register(this)
 
@@ -132,6 +134,7 @@ internal object PluginRuntime {
         scraperSettings: Map<String, JsonElement>,
     ): List<PluginRuntimeResult> {
         val jsRuntime = JsRuntime()
+        val asyncTracker = PluginAsyncTracker()
         val deferred = CompletableDeferred<String>()
         val settingsJson = JsonObject(scraperSettings).toString()
         val callArgsJson = JsonObject(
@@ -151,9 +154,10 @@ internal object PluginRuntime {
                     scraperSettingsJson = settingsJson,
                     callArgsJson = callArgsJson,
                     onResult = { deferred.complete(it) },
+                    asyncTracker = asyncTracker,
                 ),
             )
-            addModule(FetchBridge())
+            addModule(FetchBridge(asyncTracker))
             addModule(UrlBridge())
             addModule(CryptoBridge())
             addModule(WasmBridge())
@@ -161,14 +165,14 @@ internal object PluginRuntime {
         }
 
         try {
-            jsRuntime.use {
+            val rawResult = jsRuntime.use(beforeClose = { asyncTracker.shutdownAndDrain() }) {
                 hostRegistry.registerAll(this)
                 evaluateCached({ JsRuntime.polyfillBytecode(this) }, JsBindings.staticPolyfillCode)
                 evaluate<Any?>(wrapPluginModule(code))
                 evaluateCached({ JsRuntime.callBytecode(this) }, JsBindings.staticCallCode)
                 deferred.await()
             }
-            return parseJsonResults(deferred.await())
+            return parseJsonResults(rawResult)
         } finally {
             domBridge.clear()
         }
