@@ -152,10 +152,13 @@ object SmartStreamSelector {
             (bestFormat == Format.MP4 || series.lastFormat == bestFormat.name)
         val sameBingeGroup = !bingeGroup.isNullOrBlank() && best.behaviorHints.bingeGroup == bingeGroup
         val knownProvider = (data.providers[bestProvider]?.plays ?: 0) > 0
+        val sourceMode = com.nuvio.app.features.settings.ThemeSettingsRepository.effectiveSourceLanguageMode()
         val start = when {
             sameAsLastTime || sameBingeGroup -> true
             !stillLoading -> true
             elapsedMs >= 4_000L && bestFormat == Format.MP4 && knownProvider -> true
+            elapsedMs >= 4_000L && bestFormat == Format.HLS &&
+                sourceMode == com.nuvio.app.features.settings.SourceLanguageMode.ENGLISH_ONLY -> true
             elapsedMs >= 8_000L && bestFormat == Format.MP4 -> true
             elapsedMs >= 12_000L -> true
             elapsedMs >= MAX_WAIT_MS -> true
