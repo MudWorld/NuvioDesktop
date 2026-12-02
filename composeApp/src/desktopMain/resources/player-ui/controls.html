@@ -26,6 +26,9 @@
     <symbol id="icon-skip-next" viewBox="0 0 24 24">
       <path d="M5 4.9c0-.78.86-1.26 1.53-.84L15 9.36V5a1 1 0 1 1 2 0v14a1 1 0 1 1-2 0v-4.36l-8.47 5.3A1 1 0 0 1 5 19.1V4.9Z"/>
     </symbol>
+    <symbol id="icon-autoplay" viewBox="0 0 24 24">
+      <path d="M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8A5.87 5.87 0 0 1 6 12c0-3.31 2.69-6 6-6Zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26Z"/>
+    </symbol>
     <symbol id="icon-build" viewBox="0 0 24 24">
       <path d="M22 19.59 12.41 10 14 8.41l1.17 1.17 2.83-2.83-1.17-1.17L19.66 2.75A6 6 0 0 0 12.2 10.2L2.3 20.1a1 1 0 0 0 0 1.41l.19.19a1 1 0 0 0 1.41 0l9.9-9.9A6 6 0 0 0 21.25 4.34l-2.83 2.83 1.17 1.17-2.83 2.83L15.59 10 14 11.59 20.41 18 22 19.59Z"/>
     </symbol>
@@ -219,7 +222,7 @@
         </span>
       </button>
 
-      <button class="next-episode-card" id="nextEpisodeCard" type="button" aria-hidden="true">
+      <div class="next-episode-card" id="nextEpisodeCard" role="button" tabindex="0" aria-hidden="true">
         <span class="next-episode-thumb">
           <img id="nextEpisodeThumb" alt="">
         </span>
@@ -232,7 +235,10 @@
           <svg><use href="#icon-play"></use></svg>
           <span id="nextEpisodeAction">Play</span>
         </span>
-      </button>
+        <button class="next-episode-dismiss" id="nextEpisodeDismiss" type="button" aria-label="Cancel">
+          <svg><use href="#icon-close"></use></svg>
+        </button>
+      </div>
 
       <section class="progress" aria-label="Playback progress">
         <section class="metadata" aria-label="Playback metadata">
@@ -258,6 +264,9 @@
             </button>
             <button class="action optional" id="nextEpisodeButton" data-command="playNextEpisode" aria-label="Next episode" hidden>
               <svg><use href="#icon-skip-next"></use></svg><span id="nextEpisodeButtonLabel">Next episode</span>
+            </button>
+            <button class="action optional" id="autoPlayNextButton" data-command="toggleAutoPlayNextEpisode" aria-label="Autoplay next episode" aria-pressed="false" hidden>
+              <svg><use href="#icon-autoplay"></use></svg><span id="autoPlayNextLabel">Autoplay</span>
             </button>
             <button class="action" data-command="resize"><svg><use href="#icon-aspect"></use></svg><span id="resizeLabel">Fit</span></button>
             <button class="action" data-command="speed"><svg><use href="#icon-speed"></use></svg><span id="speedLabel">1x</span></button>

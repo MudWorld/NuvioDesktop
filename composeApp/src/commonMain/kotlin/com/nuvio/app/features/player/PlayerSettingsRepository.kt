@@ -12,6 +12,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 
+enum class DesktopAnime4kMode(val storageValue: String) {
+    OFF("off"),
+    LOW("low"),
+    HIGH("high");
+
+    companion object {
+        fun fromStorage(raw: String?): DesktopAnime4kMode {
+            val normalized = raw?.trim()?.lowercase()
+            return entries.firstOrNull { it.storageValue == normalized || it.name.equals(normalized, true) }
+                ?: OFF
+        }
+    }
+}
+
 val STREAM_AUTO_PLAY_TIMEOUT_VALUES: List<Int> = listOf(
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, Int.MAX_VALUE
 )
@@ -114,6 +128,7 @@ data class PlayerSettingsUiState(
     val iosSaturation: Int = 0,
     val iosGamma: Int = 0,
     val nvidiaRtxSuperResolutionEnabled: Boolean = false,
+    val desktopAnime4kMode: DesktopAnime4kMode = DesktopAnime4kMode.OFF,
 )
 
 object PlayerSettingsRepository {
@@ -200,6 +215,7 @@ object PlayerSettingsRepository {
     private var iosSaturation = 0
     private var iosGamma = 0
     private var nvidiaRtxSuperResolutionEnabled = false
+    private var desktopAnime4kMode = DesktopAnime4kMode.OFF
 
     fun ensureLoaded() {
         if (hasLoaded) return
@@ -292,6 +308,7 @@ object PlayerSettingsRepository {
         iosSaturation = 0
         iosGamma = 0
         nvidiaRtxSuperResolutionEnabled = false
+        desktopAnime4kMode = DesktopAnime4kMode.OFF
         publish()
     }
 
@@ -468,6 +485,7 @@ object PlayerSettingsRepository {
         iosSaturation = PlayerSettingsStorage.loadIosSaturation() ?: 0
         iosGamma = PlayerSettingsStorage.loadIosGamma() ?: 0
         nvidiaRtxSuperResolutionEnabled = PlayerSettingsStorage.loadNvidiaRtxSuperResolutionEnabled() ?: false
+        desktopAnime4kMode = DesktopAnime4kMode.fromStorage(PlayerSettingsStorage.loadDesktopAnime4kMode())
         publish()
     }
 
@@ -1036,6 +1054,14 @@ object PlayerSettingsRepository {
         PlayerSettingsStorage.saveNvidiaRtxSuperResolutionEnabled(enabled)
     }
 
+    fun setDesktopAnime4kMode(mode: DesktopAnime4kMode) {
+        ensureLoaded()
+        if (desktopAnime4kMode == mode) return
+        desktopAnime4kMode = mode
+        publish()
+        PlayerSettingsStorage.saveDesktopAnime4kMode(mode.storageValue)
+    }
+
     fun setLibassRenderType(renderType: String) {
         ensureLoaded()
         if (libassRenderType == renderType) return
@@ -1298,6 +1324,7 @@ object PlayerSettingsRepository {
             iosSaturation = iosSaturation,
             iosGamma = iosGamma,
             nvidiaRtxSuperResolutionEnabled = nvidiaRtxSuperResolutionEnabled,
+            desktopAnime4kMode = desktopAnime4kMode,
         )
     }
 

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Toc
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
@@ -38,6 +39,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nuvio.app.core.ui.NuvioToastController
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -166,6 +169,7 @@ internal fun PlayerControlActions(
                         icon = action.icon,
                         painter = action.painter,
                         iconSize = action.iconSize,
+                        tint = action.tint,
                     )
                 }
                 if (hasOverflow) {
@@ -239,12 +243,28 @@ internal fun playerControlActions(
     onOpenInExternalPlayer: (() -> Unit)?,
     onStreamInfoClick: () -> Unit,
     onSubmitIntroClick: (() -> Unit)?,
-): List<PlayerControlAction> =
-    listOfNotNull(
+): List<PlayerControlAction> {
+    val playerSettings by PlayerSettingsRepository.uiState.collectAsStateWithLifecycle()
+    val autoPlayNextEnabled = playerSettings.streamAutoPlayNextEpisodeEnabled
+    val autoPlayOnMsg = stringResource(Res.string.player_autoplay_next_episode_on)
+    val autoPlayOffMsg = stringResource(Res.string.player_autoplay_next_episode_off)
+    return listOfNotNull(
         onNextEpisodeClick?.let {
             PlayerControlAction(
                 stringResource(Res.string.player_next_episode), it,
                 icon = Icons.Rounded.SkipNext, iconSize = 40.dp,
+            )
+        },
+        onEpisodesClick?.let {
+            PlayerControlAction(
+                description = stringResource(Res.string.player_autoplay_next_episode_toggle),
+                onClick = {
+                    val next = !autoPlayNextEnabled
+                    PlayerSettingsRepository.setStreamAutoPlayNextEpisodeEnabled(next)
+                    NuvioToastController.show(if (next) autoPlayOnMsg else autoPlayOffMsg)
+                },
+                icon = Icons.Rounded.Autorenew,
+                tint = if (autoPlayNextEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.65f),
             )
         },
         PlayerControlAction(
@@ -304,6 +324,7 @@ internal fun playerControlActions(
             )
         },
     )
+}
 
 internal data class PlayerControlAction(
     val description: String,
@@ -311,4 +332,5 @@ internal data class PlayerControlAction(
     val icon: ImageVector? = null,
     val painter: Painter? = null,
     val iconSize: Dp = 24.dp,
+    val tint: Color = Color.White,
 )

@@ -63,6 +63,7 @@ import com.nuvio.app.features.player.playbackCacheUsableSpaceBytes
 import com.nuvio.app.features.player.AndroidPlaybackEngine
 import com.nuvio.app.features.player.AudioLanguageOption
 import com.nuvio.app.features.player.AvailableLanguageOptions
+import com.nuvio.app.features.player.DesktopAnime4kMode
 import com.nuvio.app.features.player.ExternalPlayerApp
 import com.nuvio.app.features.player.ExternalPlayerPlatform
 import com.nuvio.app.features.player.IosAudioOutputMode
@@ -363,6 +364,7 @@ private fun PlaybackSettingsSection(
     var showAutoPlayPluginSelectionDialog by remember { mutableStateOf(false) }
     var showAutoPlayRegexDialog by remember { mutableStateOf(false) }
     var showAutoSkipSegmentDialog by remember { mutableStateOf(false) }
+    var showAnime4kDialog by remember { mutableStateOf(false) }
     var showP2pConsentDialog by remember { mutableStateOf(false) }
     var showP2pProfileDialog by remember { mutableStateOf(false) }
     var showP2pCacheSizeDialog by remember { mutableStateOf(false) }
@@ -1307,6 +1309,13 @@ private fun PlaybackSettingsSection(
                         isTablet = isTablet,
                         onCheckedChange = PlayerSettingsRepository::setNvidiaRtxSuperResolutionEnabled,
                     )
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.settings_playback_anime4k),
+                        description = anime4kModeLabel(autoPlayPlayerSettings.desktopAnime4kMode),
+                        isTablet = isTablet,
+                        onClick = { showAnime4kDialog = true },
+                    )
                 }
             }
         }
@@ -1837,6 +1846,21 @@ private fun PlaybackSettingsSection(
             selectedTypes = autoPlayPlayerSettings.autoSkipSegmentTypes,
             onTypeToggled = PlayerSettingsRepository::setAutoSkipSegmentTypeEnabled,
             onDismiss = { showAutoSkipSegmentDialog = false },
+        )
+    }
+
+    if (showAnime4kDialog) {
+        IosEnumSelectionDialog(
+            title = stringResource(Res.string.settings_playback_anime4k_dialog),
+            options = DesktopAnime4kMode.entries,
+            selected = autoPlayPlayerSettings.desktopAnime4kMode,
+            label = { anime4kModeLabel(it) },
+            description = { anime4kModeDescription(it) },
+            onSelect = { mode ->
+                PlayerSettingsRepository.setDesktopAnime4kMode(mode)
+                showAnime4kDialog = false
+            },
+            onDismiss = { showAnime4kDialog = false },
         )
     }
 
@@ -2995,3 +3019,17 @@ private val com.nuvio.app.features.player.skip.NextEpisodeThresholdMode.labelRes
         com.nuvio.app.features.player.skip.NextEpisodeThresholdMode.MINUTES_BEFORE_END ->
             Res.string.settings_playback_threshold_mode_minutes_before_end
     }
+
+@Composable
+private fun anime4kModeLabel(mode: DesktopAnime4kMode): String = when (mode) {
+    DesktopAnime4kMode.OFF -> stringResource(Res.string.settings_playback_anime4k_off)
+    DesktopAnime4kMode.LOW -> stringResource(Res.string.settings_playback_anime4k_low)
+    DesktopAnime4kMode.HIGH -> stringResource(Res.string.settings_playback_anime4k_high)
+}
+
+@Composable
+private fun anime4kModeDescription(mode: DesktopAnime4kMode): String = when (mode) {
+    DesktopAnime4kMode.OFF -> stringResource(Res.string.settings_playback_anime4k_off_desc)
+    DesktopAnime4kMode.LOW -> stringResource(Res.string.settings_playback_anime4k_low_desc)
+    DesktopAnime4kMode.HIGH -> stringResource(Res.string.settings_playback_anime4k_high_desc)
+}

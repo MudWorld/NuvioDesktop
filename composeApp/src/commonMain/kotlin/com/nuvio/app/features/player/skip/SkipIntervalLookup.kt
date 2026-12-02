@@ -2,6 +2,7 @@ package com.nuvio.app.features.player.skip
 
 internal sealed interface SkipIntervalLookup {
     data class Imdb(val imdbId: String, val season: Int, val episode: Int) : SkipIntervalLookup
+    data class Tmdb(val tmdbId: String, val season: Int, val episode: Int) : SkipIntervalLookup
     data class Mal(val malId: String, val episode: Int) : SkipIntervalLookup
     data class Kitsu(val kitsuId: String, val episode: Int) : SkipIntervalLookup
 }
@@ -27,6 +28,17 @@ internal fun resolveSkipIntervalLookup(
             val embeddedEpisode = parts.takeIf { it.size >= 3 }?.lastOrNull()?.toIntOrNull()
             val resolvedEpisode = episode ?: embeddedEpisode ?: return null
             SkipIntervalLookup.Kitsu(kitsuId = kitsuId, episode = resolvedEpisode)
+        }
+
+        normalizedId.startsWith("tmdb:", ignoreCase = true) -> {
+            val tmdbId = parts.getOrNull(1)?.takeIf { it.isNotBlank() && it.all(Char::isDigit) } ?: return null
+            val resolvedSeason = season ?: parts.getOrNull(2)?.toIntOrNull() ?: return null
+            val resolvedEpisode = episode ?: parts.getOrNull(3)?.toIntOrNull() ?: return null
+            SkipIntervalLookup.Tmdb(
+                tmdbId = tmdbId,
+                season = resolvedSeason,
+                episode = resolvedEpisode,
+            )
         }
 
         parts.firstOrNull()?.startsWith("tt", ignoreCase = true) == true -> {
