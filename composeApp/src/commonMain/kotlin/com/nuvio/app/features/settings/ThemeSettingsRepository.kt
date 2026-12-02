@@ -176,6 +176,7 @@ object ThemeSettingsRepository {
             com.nuvio.app.features.profiles.ProfileRepository.activeProfileId,
         )
         com.nuvio.app.features.home.HomeRepository.clear()
+        com.nuvio.app.features.home.HomeHeroMetaRepository.clear()
         com.nuvio.app.features.addons.AddonRepository.initialize()
         com.nuvio.app.features.home.HomeRepository.refresh(
             com.nuvio.app.features.addons.AddonRepository.uiState.value.addons,
