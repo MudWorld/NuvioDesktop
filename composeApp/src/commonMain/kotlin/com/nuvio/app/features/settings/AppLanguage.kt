@@ -29,6 +29,9 @@ import nuvio.composeapp.generated.resources.lang_dutch
 import nuvio.composeapp.generated.resources.lang_japanese
 import nuvio.composeapp.generated.resources.lang_vietnamese
 import nuvio.composeapp.generated.resources.settings_appearance_app_language_device
+import nuvio.composeapp.generated.resources.settings_source_language_both
+import nuvio.composeapp.generated.resources.settings_source_language_english_only
+import nuvio.composeapp.generated.resources.settings_source_language_german_only
 import org.jetbrains.compose.resources.StringResource
 
 enum class AppLanguage(
@@ -72,5 +75,32 @@ enum class AppLanguage(
     companion object {
         fun fromCode(code: String?): AppLanguage =
             entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: DEVICE
+    }
+}
+
+enum class SourceLanguageMode(val code: String, val labelRes: StringResource) {
+    GERMAN_ONLY("de", Res.string.settings_source_language_german_only),
+    ENGLISH_ONLY("en", Res.string.settings_source_language_english_only),
+    BOTH("both", Res.string.settings_source_language_both);
+
+    fun matchesScraper(contentLanguage: List<String>): Boolean = when (this) {
+        BOTH -> true
+        GERMAN_ONLY -> contentLanguage.isEmpty() || contentLanguage.any { it.trim().lowercase().startsWith("de") }
+        ENGLISH_ONLY -> contentLanguage.any { it.trim().lowercase().startsWith("en") }
+    }
+
+    companion object {
+        fun fromCodeOrNull(code: String?): SourceLanguageMode? =
+            entries.firstOrNull { it.code.equals(code?.trim(), ignoreCase = true) }
+
+        fun defaultForAppLanguage(language: AppLanguage): SourceLanguageMode = when (language) {
+            AppLanguage.ENGLISH -> ENGLISH_ONLY
+            AppLanguage.GERMAN -> GERMAN_ONLY
+            AppLanguage.DEVICE -> {
+                val deviceLang = DeviceLanguagePreferences.preferredLanguageCodes().firstOrNull()
+                if (deviceLang?.startsWith("de", ignoreCase = true) == true) GERMAN_ONLY else ENGLISH_ONLY
+            }
+            else -> ENGLISH_ONLY
+        }
     }
 }

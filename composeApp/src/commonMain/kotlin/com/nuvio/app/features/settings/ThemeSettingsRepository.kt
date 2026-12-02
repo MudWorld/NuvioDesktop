@@ -40,6 +40,14 @@ object ThemeSettingsRepository {
     private val _selectedAppLanguage = MutableStateFlow(AppLanguage.DEVICE)
     val selectedAppLanguage: StateFlow<AppLanguage> = _selectedAppLanguage.asStateFlow()
 
+    private val _sourceLanguageMode = MutableStateFlow(SourceLanguageMode.GERMAN_ONLY)
+    val sourceLanguageMode: StateFlow<SourceLanguageMode> = _sourceLanguageMode.asStateFlow()
+
+    fun effectiveSourceLanguageMode(): SourceLanguageMode {
+        ensureLoaded()
+        return _sourceLanguageMode.value
+    }
+
     private val _navBarStyle = MutableStateFlow(NavBarStyle.ADAPTIVE)
     val navBarStyle: StateFlow<NavBarStyle> = _navBarStyle.asStateFlow()
 
@@ -100,6 +108,8 @@ object ThemeSettingsRepository {
         val appLanguage = AppLanguage.fromCode(ThemeSettingsStorage.loadSelectedAppLanguage())
         ThemeSettingsStorage.applySelectedAppLanguage(appLanguage.code)
         _selectedAppLanguage.value = appLanguage
+        val storedSourceMode = SourceLanguageMode.fromCodeOrNull(ThemeSettingsStorage.loadSourceLanguageMode())
+        _sourceLanguageMode.value = storedSourceMode ?: SourceLanguageMode.defaultForAppLanguage(appLanguage)
         _navBarGlowEnabled.value = ThemeSettingsStorage.loadNavBarGlowEnabled() ?: true
         _navBarStyle.value = NavBarStyle.fromKey(ThemeSettingsStorage.loadNavBarStyle())
     }
@@ -153,6 +163,25 @@ object ThemeSettingsRepository {
         ThemeSettingsStorage.saveSelectedAppLanguage(language.code)
         ThemeSettingsStorage.applySelectedAppLanguage(language.code)
         _selectedAppLanguage.value = language
+        if (_sourceLanguageMode.value != SourceLanguageMode.BOTH) {
+            val defaultMode = SourceLanguageMode.defaultForAppLanguage(language)
+            if (_sourceLanguageMode.value != defaultMode) {
+                ThemeSettingsStorage.saveSourceLanguageMode(defaultMode.code)
+                _sourceLanguageMode.value = defaultMode
+            }
+        }
+        com.nuvio.app.features.tmdb.LocalizedTitles.clearCache()
+        com.nuvio.app.features.details.MetaDetailsRepository.clear()
+        com.nuvio.app.features.watchprogress.ContinueWatchingEnrichmentCache.clearAll(
+            com.nuvio.app.features.profiles.ProfileRepository.activeProfileId,
+        )
+    }
+
+    fun setSourceLanguageMode(mode: SourceLanguageMode) {
+        ensureLoaded()
+        if (_sourceLanguageMode.value == mode) return
+        ThemeSettingsStorage.saveSourceLanguageMode(mode.code)
+        _sourceLanguageMode.value = mode
     }
 
     fun setNavBarStyle(style: NavBarStyle) {

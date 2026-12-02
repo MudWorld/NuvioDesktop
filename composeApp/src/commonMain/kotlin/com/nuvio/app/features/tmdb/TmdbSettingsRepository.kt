@@ -39,7 +39,13 @@ object TmdbSettingsRepository {
 
     fun snapshot(): TmdbSettings {
         ensureLoaded()
-        return _uiState.value
+        val base = _uiState.value
+        val appLanguage = com.nuvio.app.features.settings.ThemeSettingsRepository.selectedAppLanguage.value
+        return when (appLanguage) {
+            com.nuvio.app.features.settings.AppLanguage.ENGLISH -> base.copy(language = "en")
+            com.nuvio.app.features.settings.AppLanguage.GERMAN -> base.copy(language = "de")
+            else -> base
+        }
     }
 
     fun effectiveApiKey(): String = snapshot().apiKey.ifBlank { TmdbConfig.API_KEY }

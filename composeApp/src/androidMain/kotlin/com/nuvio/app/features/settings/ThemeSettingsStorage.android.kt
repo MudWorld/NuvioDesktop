@@ -21,6 +21,7 @@ actual object ThemeSettingsStorage {
     private const val liquidGlassNativeTabBarEnabledKey = "liquid_glass_native_tab_bar_enabled"
     private const val desktopNavigationLayoutKey = "desktop_navigation_layout"
     private const val selectedAppLanguageKey = "selected_app_language"
+    private const val sourceLanguageModeKey = "source_language_mode"
     private const val NAV_BAR_STYLE_KEY = "nav_bar_style"
     private const val navBarGlowEnabledKey = "nav_bar_glow_enabled"
     private val profileScopedSyncKeys = listOf(
@@ -132,6 +133,16 @@ actual object ThemeSettingsStorage {
                 LocaleListCompat.forLanguageTags(languageCode),
             )
         }
+    }
+
+    actual fun loadSourceLanguageMode(): String? =
+        preferences?.getString(sourceLanguageModeKey, null)
+
+    actual fun saveSourceLanguageMode(modeCode: String) {
+        preferences
+            ?.edit()
+            ?.putString(sourceLanguageModeKey, modeCode)
+            ?.apply()
     }
 
     actual fun loadNavBarStyle(): String? =

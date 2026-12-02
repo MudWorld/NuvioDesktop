@@ -71,11 +71,19 @@ object SmartStreamSelector {
             Format.HLS -> 0
             Format.TORRENT -> -25
         }
+        val sourceMode = com.nuvio.app.features.settings.ThemeSettingsRepository.effectiveSourceLanguageMode()
+        val preferGerman = when (sourceMode) {
+            com.nuvio.app.features.settings.SourceLanguageMode.GERMAN_ONLY -> true
+            com.nuvio.app.features.settings.SourceLanguageMode.ENGLISH_ONLY -> false
+            com.nuvio.app.features.settings.SourceLanguageMode.BOTH ->
+                com.nuvio.app.features.settings.ThemeSettingsRepository.selectedAppLanguage.value !=
+                    com.nuvio.app.features.settings.AppLanguage.ENGLISH
+        }
         score += when (StreamLanguageClassifier.classify(stream)) {
-            StreamLanguageClassifier.Language.GERMAN -> 20
-            StreamLanguageClassifier.Language.GERMAN_SUBTITLED -> 5
+            StreamLanguageClassifier.Language.GERMAN -> if (preferGerman) 20 else 0
+            StreamLanguageClassifier.Language.GERMAN_SUBTITLED -> if (preferGerman) 5 else 0
             StreamLanguageClassifier.Language.UNKNOWN -> 0
-            StreamLanguageClassifier.Language.OTHER -> -30
+            StreamLanguageClassifier.Language.OTHER -> if (preferGerman) -30 else 0
         }
         if (series != null) {
             if (series.lastProvider == provider) score += 120
