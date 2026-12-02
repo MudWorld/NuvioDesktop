@@ -11,12 +11,22 @@ internal val PlayerScreenRuntime.contentLanguage: String?
     }
 
 internal val PlayerScreenRuntime.preferredAudioLanguageTargets: List<String>
-    get() = resolvePreferredAudioLanguageTargets(
-        preferredAudioLanguage = playerSettingsUiState.preferredAudioLanguage,
-        secondaryPreferredAudioLanguage = playerSettingsUiState.secondaryPreferredAudioLanguage,
-        deviceLanguages = DeviceLanguagePreferences.preferredLanguageCodes(),
-        contentOriginalLanguage = contentLanguage,
-    )
+    get() {
+        val base = resolvePreferredAudioLanguageTargets(
+            preferredAudioLanguage = playerSettingsUiState.preferredAudioLanguage,
+            secondaryPreferredAudioLanguage = playerSettingsUiState.secondaryPreferredAudioLanguage,
+            deviceLanguages = DeviceLanguagePreferences.preferredLanguageCodes(),
+            contentOriginalLanguage = contentLanguage,
+        )
+        return if (
+            com.nuvio.app.features.settings.ThemeSettingsRepository.effectiveSourceLanguageMode() ==
+            com.nuvio.app.features.settings.SourceLanguageMode.ENGLISH_ONLY
+        ) {
+            (listOf("en") + base).distinct()
+        } else {
+            base
+        }
+    }
 
 internal data class AppliedAudioPreferences(
     val controller: PlayerEngineController,
