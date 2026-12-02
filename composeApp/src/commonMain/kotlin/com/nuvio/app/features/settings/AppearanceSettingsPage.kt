@@ -467,8 +467,13 @@ private fun AppearanceLanguageBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
-    val options = remember {
-        AppLanguage.entries.map { language ->
+    val options = remember(selectedLanguage) {
+        buildList {
+            add(AppLanguage.GERMAN)
+            add(AppLanguage.ENGLISH)
+            add(AppLanguage.DEVICE)
+            if (selectedLanguage !in this) add(selectedLanguage)
+        }.map { language ->
             AppLanguageSheetOption(
                 language = language,
                 labelRes = language.labelRes,
