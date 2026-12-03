@@ -46,6 +46,19 @@ object StreamLanguageClassifier {
         RegexOption.IGNORE_CASE,
     )
 
+    fun matchesSourceLanguageMode(
+        text: String,
+        sourceMode: com.nuvio.app.features.settings.SourceLanguageMode,
+    ): Boolean {
+        val hasGerman = german.containsMatchIn(text) || germanCode.containsMatchIn(text) || subtitled.containsMatchIn(text)
+        val hasEnglish = english.containsMatchIn(text) || englishCode.containsMatchIn(text)
+        return when (sourceMode) {
+            com.nuvio.app.features.settings.SourceLanguageMode.ENGLISH_ONLY -> !(hasGerman && !hasEnglish)
+            com.nuvio.app.features.settings.SourceLanguageMode.GERMAN_ONLY -> !(hasEnglish && !hasGerman)
+            com.nuvio.app.features.settings.SourceLanguageMode.BOTH -> true
+        }
+    }
+
     fun isGermanOrEnglishAllowed(
         stream: StreamItem,
         sourceMode: com.nuvio.app.features.settings.SourceLanguageMode,

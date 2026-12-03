@@ -1024,7 +1024,19 @@ internal fun MainAppContent(
                     episodeNumber = episodeNumber,
                     videoId = videoId,
                 )
-                val localSourceUrl = downloadedItem?.let(DownloadsRepository::playableLocalFileUri)
+                val canStreamOnline = PlaybackAvailability.current().canStream(type, videoId)
+                val downloadMatchesLanguage = downloadedItem == null || !canStreamOnline ||
+                    com.nuvio.app.features.streams.StreamLanguageClassifier.matchesSourceLanguageMode(
+                        text = listOfNotNull(
+                            downloadedItem.streamTitle,
+                            downloadedItem.streamSubtitle,
+                            downloadedItem.providerName,
+                        ).joinToString(" · "),
+                        sourceMode = ThemeSettingsRepository.effectiveSourceLanguageMode(),
+                    )
+                val localSourceUrl = downloadedItem
+                    ?.takeIf { downloadMatchesLanguage }
+                    ?.let(DownloadsRepository::playableLocalFileUri)
                 if (!localSourceUrl.isNullOrBlank()) {
                     val playerLaunch = PlayerLaunch(
                         profileId = activePlaybackProfileId,
