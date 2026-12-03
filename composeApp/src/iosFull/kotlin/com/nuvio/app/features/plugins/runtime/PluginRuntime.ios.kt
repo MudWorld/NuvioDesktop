@@ -12,7 +12,7 @@ import kotlin.coroutines.CoroutineContext
 private const val IOS_PLUGIN_WORKER_THREADS = 4
 // iOS secondary threads default to a 512 KB stack, which QuickJS + Kotlin/Native coroutine frames
 // can overflow with SIGBUS (Thread stack size exceeded). Give each plugin worker a 4 MB stack.
-private const val IOS_PLUGIN_THREAD_STACK_BYTES = 4uL * 1024uL * 1024uL
+private val IOS_PLUGIN_THREAD_STACK_BYTES: ULong = 4uL * 1024uL * 1024uL
 // Keep QuickJS's own JS call stack capped well below the 4 MB native stack so runaway recursion
 // throws a catchable JS RangeError instead of crashing the app.
 private const val IOS_QUICKJS_MAX_STACK_BYTES = 1024L * 1024L
