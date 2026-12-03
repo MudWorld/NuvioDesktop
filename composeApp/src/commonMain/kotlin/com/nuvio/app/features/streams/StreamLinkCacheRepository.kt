@@ -20,6 +20,7 @@ data class CachedStreamLink(
     val bingeGroup: String? = null,
     val streamType: String? = null,
     val contentLanguage: String? = null,
+    val sourceLanguageMode: String? = null,
 )
 
 internal expect fun epochMs(): Long
@@ -58,6 +59,7 @@ object StreamLinkCacheRepository {
         bingeGroup: String? = null,
         streamType: String? = null,
         contentLanguage: String? = null,
+        sourceLanguageMode: String? = com.nuvio.app.features.settings.ThemeSettingsRepository.effectiveSourceLanguageMode().code,
     ) {
         if (url.isNotBlank() && url.hasLikelyExpiringPlaybackCredentials()) {
             remove(contentKey)
@@ -80,6 +82,7 @@ object StreamLinkCacheRepository {
             bingeGroup = bingeGroup,
             streamType = streamType,
             contentLanguage = contentLanguage,
+            sourceLanguageMode = sourceLanguageMode,
         )
         val payload = json.encodeToString(CachedStreamLink.serializer(), entry)
         StreamLinkCacheStorage.saveEntry(hashedKey(contentKey), payload)
@@ -89,7 +92,11 @@ object StreamLinkCacheRepository {
         StreamLinkCacheStorage.removeEntry(hashedKey(contentKey))
     }
 
-    fun getValid(contentKey: String, maxAgeMs: Long): CachedStreamLink? {
+    fun getValid(
+        contentKey: String,
+        maxAgeMs: Long,
+        expectedSourceLanguageMode: String? = com.nuvio.app.features.settings.ThemeSettingsRepository.effectiveSourceLanguageMode().code,
+    ): CachedStreamLink? {
         if (maxAgeMs <= 0L) return null
         val raw = StreamLinkCacheStorage.loadEntry(hashedKey(contentKey)) ?: return null
         val entry = runCatching {
@@ -101,6 +108,9 @@ object StreamLinkCacheRepository {
         val age = epochMs() - entry.cachedAtMs
         if (entry.cachedAtMs <= 0L || age > maxAgeMs) {
             StreamLinkCacheStorage.removeEntry(hashedKey(contentKey))
+            return null
+        }
+        if (expectedSourceLanguageMode != null && entry.sourceLanguageMode != expectedSourceLanguageMode) {
             return null
         }
         if (entry.url.isNotBlank() && entry.url.hasLikelyExpiringPlaybackCredentials()) {

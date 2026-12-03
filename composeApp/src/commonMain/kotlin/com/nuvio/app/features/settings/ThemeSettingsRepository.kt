@@ -178,6 +178,7 @@ object ThemeSettingsRepository {
         }
         com.nuvio.app.features.tmdb.LocalizedTitles.clearCache()
         com.nuvio.app.features.details.MetaDetailsRepository.clear()
+        com.nuvio.app.features.streams.StreamsRepository.clear()
         com.nuvio.app.features.watchprogress.ContinueWatchingEnrichmentCache.clearAll(
             com.nuvio.app.features.profiles.ProfileRepository.activeProfileId,
         )
@@ -196,6 +197,7 @@ object ThemeSettingsRepository {
         if (_sourceLanguageMode.value != mode) {
             ThemeSettingsStorage.saveSourceLanguageMode(mode.code)
             _sourceLanguageMode.value = mode
+            com.nuvio.app.features.streams.StreamsRepository.clear()
         }
         val syncedAppLanguage = when (mode) {
             SourceLanguageMode.ENGLISH_ONLY -> AppLanguage.ENGLISH

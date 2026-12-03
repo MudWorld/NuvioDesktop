@@ -1,8 +1,11 @@
 package com.nuvio.app.features.streams
 
+import com.nuvio.app.features.settings.SourceLanguageMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 class StreamLinkCacheRepositoryTest {
 
@@ -35,5 +38,39 @@ class StreamLinkCacheRepositoryTest {
 
         assertNotEquals(firstEpisode, secondEpisode)
         assertEquals("series|tt999|s1|e1|video-id", firstEpisode)
+    }
+
+    @Test
+    fun `download language matcher rejects mismatched language when switched`() {
+        assertFalse(
+            StreamLanguageClassifier.matchesSourceLanguageMode(
+                text = "Filmo · Deutsch · voe.sx",
+                sourceMode = SourceLanguageMode.ENGLISH_ONLY,
+            ),
+        )
+        assertTrue(
+            StreamLanguageClassifier.matchesSourceLanguageMode(
+                text = "7Movies · English · 1080p",
+                sourceMode = SourceLanguageMode.ENGLISH_ONLY,
+            ),
+        )
+        assertFalse(
+            StreamLanguageClassifier.matchesSourceLanguageMode(
+                text = "7Movies · English · 1080p",
+                sourceMode = SourceLanguageMode.GERMAN_ONLY,
+            ),
+        )
+        assertTrue(
+            StreamLanguageClassifier.matchesSourceLanguageMode(
+                text = "Filmo · Deutsch · voe.sx",
+                sourceMode = SourceLanguageMode.GERMAN_ONLY,
+            ),
+        )
+        assertTrue(
+            StreamLanguageClassifier.matchesSourceLanguageMode(
+                text = "Filmo · Deutsch · voe.sx",
+                sourceMode = SourceLanguageMode.BOTH,
+            ),
+        )
     }
 }
