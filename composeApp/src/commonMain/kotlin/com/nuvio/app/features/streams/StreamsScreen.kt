@@ -255,6 +255,8 @@ fun StreamsScreen(
 
     if (showLoadingScreen) return
 
+    // WatchParty: the source list knows its title, so "Zuletzt genutzt" can show the cross-device history
+    ProvideSourceHistoryTarget(SourceHistoryTarget(parentMetaId, seasonNumber, episodeNumber)) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -466,6 +468,7 @@ fun StreamsScreen(
             },
         )
     }
+    }
 }
 
 @Composable
@@ -557,6 +560,10 @@ private fun MobileStreamsLayout(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                         )
                     }
+                    SourceHistoryRow(
+                        groups = uiState.groups,
+                        onSelect = { onStreamSelected(it, resumePositionMs, resumeProgressFraction) },
+                    )
                     ProviderFilterRow(
                         groups = uiState.groups,
                         selectedFilter = uiState.selectedFilter,
