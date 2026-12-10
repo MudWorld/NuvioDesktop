@@ -269,6 +269,12 @@ internal fun TabletStreamsLayout(
                         )
                     }
 
+                    SourceHistoryRow(
+                        groups = uiState.groups,
+                        onSelect = { onStreamSelected(it, resumePositionMs, resumeProgressFraction) },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
+                    )
+
                     ProviderFilterRow(
                         groups = uiState.groups,
                         selectedFilter = uiState.selectedFilter,
@@ -446,6 +452,12 @@ private fun LegacyTabletStreamsLayout(
                                 modifier = Modifier.padding(bottom = 8.dp),
                             )
                         }
+
+                        SourceHistoryRow(
+                            groups = uiState.groups,
+                            onSelect = { onStreamSelected(it, resumePositionMs, resumeProgressFraction) },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
+                        )
 
                         ProviderFilterRow(
                             groups = uiState.groups,

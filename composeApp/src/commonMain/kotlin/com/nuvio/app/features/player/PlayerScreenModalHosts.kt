@@ -167,6 +167,7 @@ internal fun PlayerScreenModalHosts(
         onStreamSelected = onSourceStreamSelected,
         onReload = onReloadSources,
         onDismiss = onSourcesPanelDismissed,
+        historyContentId = parentMetaId,
     )
 
     if (isSeries) {
