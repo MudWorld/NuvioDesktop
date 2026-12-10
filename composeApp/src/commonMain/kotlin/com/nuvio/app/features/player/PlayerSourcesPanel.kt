@@ -36,6 +36,7 @@ fun PlayerSourcesPanel(
     onReload: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    historyContentId: String? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     val contentLabel = if (currentSeason != null && currentEpisode != null) {
@@ -80,6 +81,20 @@ fun PlayerSourcesPanel(
             )
 
             Spacer(Modifier.height(16.dp))
+
+            // WatchParty: "Zuletzt genutzt" - sources this profile played for this title on any device
+            com.nuvio.app.features.streams.ProvideSourceHistoryTarget(
+                historyContentId?.let {
+                    com.nuvio.app.features.streams.SourceHistoryTarget(it, currentSeason, currentEpisode)
+                },
+            ) {
+                com.nuvio.app.features.streams.SourceHistoryRow(
+                    groups = streamsUiState.groups,
+                    onSelect = onStreamSelected,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
 
             PlayerProviderFilterRow(
                 streamsUiState = streamsUiState,

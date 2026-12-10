@@ -511,6 +511,9 @@ private fun PlayerScreenRuntime.BindSourcePreferenceLearning() {
         sourcePreferenceRecordedKey = key
         val seriesKey = parentMetaId.takeIf { activeSeasonNumber != null || activeEpisodeNumber != null }
         SourcePreferenceRepository.recordPlayback(seriesKey, currentStreamForPreferences())
+        com.nuvio.app.features.streams.SourceHistoryRepository.record(
+            parentMetaId, activeSeasonNumber, activeEpisodeNumber, currentStreamForPreferences(),
+        )
     }
     LaunchedEffect(errorMessage) {
         if (errorMessage == null) return@LaunchedEffect
