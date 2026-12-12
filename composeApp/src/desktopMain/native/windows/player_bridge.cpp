@@ -9,6 +9,16 @@
 #include <wrl.h>
 #include <WebView2.h>
 #include <jni.h>
+#include <unknwn.h>
+// WatchParty: Windows media controls (SMTC). windows.h defines GetCurrentTime, which clashes with C++/WinRT.
+#undef GetCurrentTime
+#include <winrt/base.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Media.h>
+#include <winrt/Windows.Storage.Streams.h>
+#include <systemmediatransportcontrolsinterop.h>
+#include <filesystem>
+#include <fstream>
 
 #include <algorithm>
 #include <atomic>
@@ -625,6 +635,315 @@ MpvApi &mpvApi() {
     return api;
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// WatchParty (point 19): Windows media controls. Windows shows title, subtitle and artwork in its
+// media overlay and sends the global media keys (keyboard, headset) to the player.
+// ---------------------------------------------------------------------------------------------
+class WindowsMediaControls {
+public:
+    using ButtonHandler = std::function<void(const std::string &button)>;
+
+    bool attach(HWND rootWindow, ButtonHandler handler) {
+        if (attached) return true;
+        if (attachFailed || !rootWindow || !IsWindow(rootWindow)) return false;
+        try {
+            namespace media = winrt::Windows::Media;
+            auto interop = winrt::get_activation_factory<media::SystemMediaTransportControls, ISystemMediaTransportControlsInterop>();
+            media::SystemMediaTransportControls smtc{nullptr};
+            winrt::check_hresult(interop->GetForWindow(
+                rootWindow,
+                winrt::guid_of<media::SystemMediaTransportControls>(),
+                winrt::put_abi(smtc)
+            ));
+            smtc.IsEnabled(true);
+            smtc.IsPlayEnabled(true);
+            smtc.IsPauseEnabled(true);
+            smtc.IsStopEnabled(true);
+            smtc.IsNextEnabled(true);
+            smtc.IsFastForwardEnabled(true);
+            smtc.IsRewindEnabled(true);
+            buttonToken = smtc.ButtonPressed(
+                [handler](media::SystemMediaTransportControls const &, media::SystemMediaTransportControlsButtonPressedEventArgs const &args) {
+                    switch (args.Button()) {
+                        case media::SystemMediaTransportControlsButton::Play: handler("play"); break;
+                        case media::SystemMediaTransportControlsButton::Pause: handler("pause"); break;
+                        case media::SystemMediaTransportControlsButton::Stop: handler("pause"); break;
+                        case media::SystemMediaTransportControlsButton::Next: handler("next"); break;
+                        case media::SystemMediaTransportControlsButton::FastForward: handler("forward"); break;
+                        case media::SystemMediaTransportControlsButton::Rewind: handler("rewind"); break;
+                        default: break;
+                    }
+                }
+            );
+            controls = smtc;
+            attached = true;
+            if (!pendingTitle.empty()) applyMetadata();
+            return true;
+        } catch (...) {
+            attachFailed = true;
+            return false;
+        }
+    }
+
+    void setPlaying(bool playing) {
+        if (!attached) return;
+        if (lastPlaying == (playing ? 1 : 0)) return;
+        lastPlaying = playing ? 1 : 0;
+        try {
+            controls.PlaybackStatus(playing
+                ? winrt::Windows::Media::MediaPlaybackStatus::Playing
+                : winrt::Windows::Media::MediaPlaybackStatus::Paused);
+        } catch (...) {}
+    }
+
+    void setMetadata(const std::string &title, const std::string &subtitle, const std::string &artworkUrl) {
+        pendingTitle = title.empty() ? std::string("WatchParty") : title;
+        pendingSubtitle = subtitle;
+        pendingArtwork = artworkUrl;
+        if (attached) applyMetadata();
+    }
+
+    void detach() {
+        if (!attached) return;
+        try {
+            controls.ButtonPressed(buttonToken);
+            controls.DisplayUpdater().ClearAll();
+            controls.PlaybackStatus(winrt::Windows::Media::MediaPlaybackStatus::Closed);
+            controls.IsEnabled(false);
+        } catch (...) {}
+        controls = nullptr;
+        attached = false;
+    }
+
+private:
+    void applyMetadata() {
+        try {
+            auto updater = controls.DisplayUpdater();
+            updater.Type(winrt::Windows::Media::MediaPlaybackType::Video);
+            updater.VideoProperties().Title(winrt::to_hstring(pendingTitle));
+            updater.VideoProperties().Subtitle(winrt::to_hstring(pendingSubtitle));
+            if (pendingArtwork.rfind("http", 0) == 0) {
+                updater.Thumbnail(winrt::Windows::Storage::Streams::RandomAccessStreamReference::CreateFromUri(
+                    winrt::Windows::Foundation::Uri(winrt::to_hstring(pendingArtwork))
+                ));
+            }
+            updater.Update();
+        } catch (...) {}
+    }
+
+    winrt::Windows::Media::SystemMediaTransportControls controls{nullptr};
+    winrt::event_token buttonToken{};
+    bool attached = false;
+    bool attachFailed = false;
+    int lastPlaying = -1;
+    std::string pendingTitle;
+    std::string pendingSubtitle;
+    std::string pendingArtwork;
+};
+
+std::string base64Encode(const std::string &data) {
+    static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((data.size() + 2) / 3) * 4);
+    size_t i = 0;
+    while (i + 2 < data.size()) {
+        uint32_t n = ((uint8_t)data[i] << 16) | ((uint8_t)data[i + 1] << 8) | (uint8_t)data[i + 2];
+        out.push_back(table[(n >> 18) & 63]);
+        out.push_back(table[(n >> 12) & 63]);
+        out.push_back(table[(n >> 6) & 63]);
+        out.push_back(table[n & 63]);
+        i += 3;
+    }
+    if (i + 1 == data.size()) {
+        uint32_t n = ((uint8_t)data[i] << 16);
+        out.push_back(table[(n >> 18) & 63]);
+        out.push_back(table[(n >> 12) & 63]);
+        out += "==";
+    } else if (i + 2 == data.size()) {
+        uint32_t n = ((uint8_t)data[i] << 16) | ((uint8_t)data[i + 1] << 8);
+        out.push_back(table[(n >> 18) & 63]);
+        out.push_back(table[(n >> 12) & 63]);
+        out.push_back(table[(n >> 6) & 63]);
+        out.push_back('=');
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// WatchParty (point 20): preview pictures for the timeline. A second, invisible mpv instance opens
+// the same source without audio, seeks to the requested time and writes the frame as a small JPEG
+// (vo=image). Only the newest request counts, so fast scrubbing never queues up.
+// ---------------------------------------------------------------------------------------------
+class ThumbnailWorker {
+public:
+    using Deliver = std::function<void(const std::string &dataUrl, long long positionMs)>;
+
+    ~ThumbnailWorker() { stop(); }
+
+    void request(const std::string &sourceUrl, const std::string &headerFields, long long positionMs, Deliver deliver) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (stopping) return;
+            requestedMs = positionMs;
+            onDeliver = std::move(deliver);
+            if (!started) {
+                started = true;
+                url = sourceUrl;
+                headers = headerFields;
+                worker = std::thread([this]() { run(); });
+            }
+        }
+        cv.notify_all();
+        std::lock_guard<std::mutex> lock(mutex);
+        if (thumbMpv && mpvApi().wakeup) mpvApi().wakeup(thumbMpv);
+    }
+
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (stopping) return;
+            stopping = true;
+            if (thumbMpv && mpvApi().wakeup) mpvApi().wakeup(thumbMpv);
+        }
+        cv.notify_all();
+        if (worker.joinable()) {
+            if (worker.get_id() == std::this_thread::get_id()) worker.detach(); else worker.join();
+        }
+        std::error_code ignored;
+        if (!outDir.empty()) std::filesystem::remove_all(outDir, ignored);
+    }
+
+private:
+    void run() {
+        MpvApi &api = mpvApi();
+        wchar_t tempPath[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, tempPath);
+        static std::atomic<int> counter{0};
+        outDir = std::filesystem::path(tempPath) / L"watchparty-thumbs" /
+            (std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(counter.fetch_add(1)));
+        std::error_code ec;
+        std::filesystem::remove_all(outDir, ec);
+        std::filesystem::create_directories(outDir, ec);
+        std::string outDirUtf8 = toUtf8(outDir.wstring());
+
+        mpv_handle *handle = api.create();
+        if (!handle) return;
+        auto opt = [&](const char *name, const char *value) { (void)api.setOptionString(handle, name, value); };
+        opt("config", "no");
+        opt("terminal", "no");
+        opt("osc", "no");
+        opt("input-default-bindings", "no");
+        opt("vo", "image");
+        opt("vo-image-format", "jpg");
+        opt("vo-image-jpeg-quality", "70");
+        opt("vo-image-outdir", outDirUtf8.c_str());
+        opt("vf", "scale=w=320:h=-2");
+        opt("hwdec", "no");
+        opt("aid", "no");
+        opt("sid", "no");
+        opt("audio", "no");
+        opt("pause", "yes");
+        opt("keep-open", "yes");
+        opt("hr-seek", "no");
+        opt("ytdl", "no");
+        opt("cache", "yes");
+        opt("demuxer-max-bytes", "32MiB");
+        opt("demuxer-readahead-secs", "2");
+        opt("network-timeout", "15");
+        if (!headers.empty()) opt("http-header-fields", headers.c_str());
+        if (api.initialize(handle) < 0) {
+            api.terminateDestroy(handle);
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            thumbMpv = handle;
+        }
+        const char *load[] = {"loadfile", url.c_str(), nullptr};
+        api.command(handle, load);
+        bool loaded = waitForEvent(handle, 8 /* MPV_EVENT_FILE_LOADED */, 20000);
+
+        while (loaded) {
+            long long target = -1;
+            Deliver deliver;
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                cv.wait(lock, [&]() { return stopping || requestedMs >= 0; });
+                if (stopping) break;
+                target = requestedMs;
+                requestedMs = -1;
+                deliver = onDeliver;
+            }
+            std::error_code clearError;
+            for (auto &entry : std::filesystem::directory_iterator(outDir, clearError)) {
+                std::filesystem::remove(entry.path(), clearError);
+            }
+            std::string seconds = std::to_string((double)target / 1000.0);
+            const char *seek[] = {"seek", seconds.c_str(), "absolute+keyframes", nullptr};
+            api.command(handle, seek);
+            if (!waitForEvent(handle, 21 /* MPV_EVENT_PLAYBACK_RESTART */, 6000)) continue;
+            std::string jpeg = waitForImage(1500);
+            if (!jpeg.empty() && deliver) {
+                deliver("data:image/jpeg;base64," + base64Encode(jpeg), target);
+            }
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            thumbMpv = nullptr;
+        }
+        api.terminateDestroy(handle);
+    }
+
+    bool waitForEvent(mpv_handle *handle, int eventId, int timeoutMs) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        while (std::chrono::steady_clock::now() < deadline) {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (stopping) return false;
+            }
+            mpv_event *event = mpvApi().waitEvent(handle, 0.25);
+            if (!event) continue;
+            if ((int)event->event_id == eventId) return true;
+            if (event->event_id == MPV_EVENT_SHUTDOWN) return false;
+            if ((int)event->event_id == 7 /* MPV_EVENT_END_FILE */ && eventId == 8) return false;
+        }
+        return false;
+    }
+
+    std::string waitForImage(int timeoutMs) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        while (std::chrono::steady_clock::now() < deadline) {
+            std::error_code ec;
+            std::filesystem::path newest;
+            for (auto &entry : std::filesystem::directory_iterator(outDir, ec)) {
+                if (entry.path().extension() == L".jpg" && (newest.empty() || entry.path() > newest)) newest = entry.path();
+            }
+            if (!newest.empty()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(40));
+                std::ifstream file(newest, std::ios::binary);
+                std::string data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+                if (data.size() > 64) return data;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        }
+        return std::string();
+    }
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::thread worker;
+    mpv_handle *thumbMpv = nullptr;
+    bool started = false;
+    bool stopping = false;
+    long long requestedMs = -1;
+    Deliver onDeliver;
+    std::string url;
+    std::string headers;
+    std::filesystem::path outDir;
+};
+
 class WindowsMpvWebPlayer;
 LRESULT CALLBACK messageWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
 LRESULT CALLBACK containerWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -948,7 +1267,16 @@ public:
             );
         }
 
+        {
+            std::unique_ptr<ThumbnailWorker> worker;
+            {
+                std::lock_guard<std::mutex> lock(thumbnailMutex);
+                worker = std::move(thumbnails);
+            }
+            if (worker) worker->stop();
+        }
         sendUiTask([self = shared_from_this()]() {
+            self->mediaControls.detach();
             self->cleanupUiResources();
             PostQuitMessage(0);
         });
@@ -1003,6 +1331,65 @@ public:
         if (shuttingDown.load()) return;
         layoutNativeSubviews();
         syncControls();
+        syncMediaControls();
+    }
+
+    // Runs on the native UI thread (timer): Windows media overlay follows play/pause.
+    void syncMediaControls() {
+        if (!containerHwnd) return;
+        HWND rootWindow = GetAncestor(containerHwnd, GA_ROOT);
+        std::weak_ptr<WindowsMpvWebPlayer> weakSelf = shared_from_this();
+        if (mediaControls.attach(rootWindow, [weakSelf](const std::string &button) {
+                if (auto self = weakSelf.lock()) self->handleSystemMediaButton(button);
+            })) {
+            mediaControls.setPlaying(!isPaused());
+        }
+    }
+
+    void handleSystemMediaButton(const std::string &button) {
+        if (shuttingDown.load()) return;
+        if (button == "play" || button == "pause") {
+            bool play = button == "play";
+            if (play && isEnded()) seekToMilliseconds(0);
+            setPaused(!play);
+            sendPlayerEvent("setPlaybackStateQuiet", play ? 1.0 : 0.0);
+        } else if (button == "next") {
+            sendPlayerEvent("playNextEpisode", 0.0);
+        } else if (button == "forward") {
+            seekByMilliseconds(10000);
+        } else if (button == "rewind") {
+            seekByMilliseconds(-10000);
+        }
+    }
+
+    void setNowPlaying(const std::string &title, const std::string &subtitle, const std::string &artworkUrl) {
+        postUiTask([self = shared_from_this(), title, subtitle, artworkUrl]() {
+            if (self->shuttingDown.load()) return;
+            self->mediaControls.setMetadata(title, subtitle, artworkUrl);
+        });
+    }
+
+    void setMpvString(const std::string &name, const std::string &value) {
+        setStringProperty(name.c_str(), value);
+    }
+
+    void requestThumbnail(long long positionMs) {
+        if (shuttingDown.load() || positionMs < 0) return;
+        std::lock_guard<std::mutex> lock(thumbnailMutex);
+        if (thumbnailSourceUrl.empty()) return;
+        if (!thumbnails) thumbnails = std::make_unique<ThumbnailWorker>();
+        std::weak_ptr<WindowsMpvWebPlayer> weakSelf = shared_from_this();
+        thumbnails->request(thumbnailSourceUrl, thumbnailHeaderFields, positionMs,
+            [weakSelf](const std::string &dataUrl, long long ms) {
+                auto self = weakSelf.lock();
+                if (!self) return;
+                self->postUiTask([self, dataUrl, ms]() {
+                    if (self->shuttingDown.load() || !self->webView) return;
+                    std::string script = "window.nuvioScrubPreview && window.nuvioScrubPreview('" + dataUrl + "'," + std::to_string(ms) + ")";
+                    std::wstring wide = toWide(script);
+                    self->webView->ExecuteScript(wide.c_str(), nullptr);
+                });
+            });
     }
 
     void updateControlsJson(const std::string &controlsJson) {
@@ -1420,6 +1807,12 @@ private:
     std::mutex controlsMutex;
     std::string pendingControlsJson;
     double initialStartSeconds = 0.0;
+    // WatchParty: media controls (19) and scrub preview pictures (20).
+    WindowsMediaControls mediaControls;
+    std::unique_ptr<ThumbnailWorker> thumbnails;
+    std::mutex thumbnailMutex;
+    std::string thumbnailSourceUrl;
+    std::string thumbnailHeaderFields;
 
     friend LRESULT CALLBACK messageWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
     friend LRESULT CALLBACK containerWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -1773,6 +2166,17 @@ private:
                 "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=%23%408,429,500,502,503,504,reconnect_delay_max=15"
             );
             setMpvOptionStringLocked("hr-seek", "no");
+            // WatchParty (point 22): faster HLS start. Keep the highest variant instead of probing
+            // up from the lowest one, read ahead generously, and give slow CDNs time instead of
+            // failing over too early.
+            setMpvOptionStringLocked("cache", "yes");
+            setMpvOptionStringLocked("cache-secs", "120");
+            setMpvOptionStringLocked("demuxer-readahead-secs", "20");
+            setMpvOptionStringLocked("network-timeout", "30");
+            setMpvOptionStringLocked("hls-bitrate", "max");
+            setMpvOptionStringLocked("cache-pause-initial", "no");
+            setMpvOptionStringLocked("cache-pause-wait", "1");
+            setMpvOptionStringLocked("demuxer-lavf-analyzeduration", "1");
             std::string shaderCacheDirectory = mpvShaderCacheDirectory();
             if (!shaderCacheDirectory.empty()) {
                 setMpvOptionStringLocked("gpu-shader-cache-dir", shaderCacheDirectory.c_str());
@@ -1795,6 +2199,12 @@ private:
                     }
                 }
                 setMpvOptionStringLocked("http-header-fields", headers.c_str());
+                std::lock_guard<std::mutex> thumbLock(thumbnailMutex);
+                thumbnailHeaderFields = headers;
+            }
+            {
+                std::lock_guard<std::mutex> thumbLock(thumbnailMutex);
+                thumbnailSourceUrl = sourceUrl;
             }
 
             int initResult = api.initialize(mpv);
@@ -1937,6 +2347,10 @@ private:
         }
         if (type == "dragWindow") {
             beginWindowDrag();
+            return;
+        }
+        if (type == "scrubPreview") {
+            requestThumbnail((long long)std::llround(value));
             return;
         }
         if (type == "resizeWindow") {
@@ -3012,4 +3426,22 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_applySubtitleStyle
         useLibass == JNI_TRUE,
         stripSdh == JNI_TRUE
     );
+}
+
+// WatchParty: generic mpv property setter (night mode "af", second subtitle "secondary-sid").
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setMpvStringProperty(
+    JNIEnv *env, jobject, jlong handle, jstring name, jstring value
+) {
+    auto player = playerFromHandle(handle);
+    if (player) player->setMpvString(jstringToUtf8(env, name), jstringToUtf8(env, value));
+}
+
+// WatchParty (point 19): title, subtitle and artwork for the Windows media overlay.
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setNowPlayingMetadata(
+    JNIEnv *env, jobject, jlong handle, jstring title, jstring subtitle, jstring artworkUrl
+) {
+    auto player = playerFromHandle(handle);
+    if (player) player->setNowPlaying(jstringToUtf8(env, title), jstringToUtf8(env, subtitle), jstringToUtf8(env, artworkUrl));
 }

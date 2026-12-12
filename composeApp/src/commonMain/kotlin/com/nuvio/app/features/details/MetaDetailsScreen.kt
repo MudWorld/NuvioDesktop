@@ -1334,6 +1334,7 @@ fun MetaDetailsScreen(
                                         onWatchedClick = toggleWatched,
                                         onSaveClick = toggleSaved,
                                         onSaveLongClick = openLibraryListPicker,
+                                        extraActions = com.nuvio.app.features.details.components.watchPartyDetailExtraActions(meta),
                                     )
                                 }
                                 configuredMetaSectionItems(
@@ -1462,6 +1463,7 @@ fun MetaDetailsScreen(
                                                         onSaveClick = toggleSaved,
                                                         onSaveLongClick = openLibraryListPicker,
                                                         downloadAction = movieDownloadAction(meta),
+                                                        extraActions = com.nuvio.app.features.details.components.watchPartyDetailExtraActions(meta),
                                                     )
                                                 }
                                             } else {
@@ -2759,6 +2761,7 @@ private fun ConfiguredMetaSections(
                     onSaveClick = onSaveClick,
                     onSaveLongClick = onSaveLongClick,
                     downloadAction = movieDownloadAction(meta),
+                    extraActions = com.nuvio.app.features.details.components.watchPartyDetailExtraActions(meta),
                 )
             }
             MetaScreenSectionKey.OVERVIEW -> {

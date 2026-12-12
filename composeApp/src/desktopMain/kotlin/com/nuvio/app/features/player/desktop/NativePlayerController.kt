@@ -510,7 +510,8 @@ internal class NativePlayerController(
     }
 
     fun setNowPlayingMetadata(title: String?, subtitle: String?, artworkUrl: String?) {
-        if (DesktopHostOs.current != DesktopHostOs.MACOS) return
+        // WatchParty: Windows shows it in its media overlay (SMTC) as well.
+        if (DesktopHostOs.current != DesktopHostOs.MACOS && DesktopHostOs.current != DesktopHostOs.WINDOWS) return
         currentNowPlayingTitle = title.orEmpty()
         currentNowPlayingSubtitle = subtitle.orEmpty()
         currentArtworkUrl = artworkUrl.orEmpty()
@@ -1069,6 +1070,33 @@ internal class NativePlayerController(
         NativePlayerBridge.selectAudioTrack(current, trackId)
     }
 
+    private var pendingNightMode: Boolean = false
+
+    override fun setNightMode(enabled: Boolean) {
+        pendingNightMode = enabled
+        setWindowsMpvProperty("af", if (enabled) com.nuvio.app.features.player.NIGHT_MODE_AUDIO_FILTER else "")
+    }
+
+    override val supportsSecondarySubtitle: Boolean
+        get() = DesktopHostOs.current == DesktopHostOs.WINDOWS
+
+    override fun selectSecondarySubtitleTrack(index: Int) {
+        if (index < 0) {
+            setWindowsMpvProperty("secondary-sid", "no")
+            return
+        }
+        val tracks = decodeTracks { NativePlayerBridge.subtitleTracksJson(it) }
+        val trackId = resolveTrackId(index, tracks) ?: return
+        setWindowsMpvProperty("secondary-sid", trackId.toString())
+    }
+
+    private fun setWindowsMpvProperty(name: String, value: String) {
+        if (DesktopHostOs.current != DesktopHostOs.WINDOWS) return
+        val current = handle.takeIf { it != 0L } ?: return
+        runCatching { NativePlayerBridge.setMpvStringProperty(current, name, value) }
+            .onFailure { error -> log.w(error) { "setMpvStringProperty $name failed" } }
+    }
+
     override fun selectSubtitleTrack(index: Int) {
         val current = handle.takeIf { it != 0L } ?: return
         if (index < 0) {
@@ -1139,6 +1167,7 @@ internal class NativePlayerController(
         pendingSubtitleStyle?.let { style ->
             applySubtitleStyle(current, style, pendingUseLibass)
         }
+        if (pendingNightMode) setNightMode(true)
     }
 
     private fun applySubtitleStyle(handle: Long, style: SubtitleStyleState, useLibass: Boolean) {
@@ -1575,6 +1604,24 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
         appendJsonField("autoPlayNextEpisodeLabel", autoPlayNextEpisodeLabel)
         append(',')
         appendJsonField("nextEpisodeDismissLabel", nextEpisodeDismissLabel)
+        append(',')
+        appendJsonField("wpSleepTimerValue", wpSleepTimerValue)
+        append(',')
+        appendJsonField("wpSleepTimerTitle", wpSleepTimerTitle)
+        append(',')
+        appendJsonField("wpSleepTimerOptionLabels", wpSleepTimerOptionLabels)
+        append(',')
+        appendJsonField("wpEndsAtFormat", wpEndsAtFormat)
+        append(',')
+        appendJsonField("wpNightModeEnabled", wpNightModeEnabled)
+        append(',')
+        appendJsonField("wpNightModeLabel", wpNightModeLabel)
+        append(',')
+        appendJsonField("wpSecondarySubtitleLabel", wpSecondarySubtitleLabel)
+        append(',')
+        appendJsonField("wpSecondarySubtitleNoneLabel", wpSecondarySubtitleNoneLabel)
+        append(',')
+        appendJsonField("wpScrubPreviewEnabled", wpScrubPreviewEnabled)
         append(',')
         appendJsonField("showSubmitIntro", showSubmitIntro)
         append(',')

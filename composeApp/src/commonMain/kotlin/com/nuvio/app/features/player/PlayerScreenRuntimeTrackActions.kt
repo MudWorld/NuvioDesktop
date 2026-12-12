@@ -226,11 +226,15 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
     ) {
         emptyList()
     } else {
-        resolvePreferredSubtitleLanguageTargets(
-            preferredSubtitleLanguage = playerSettingsUiState.preferredSubtitleLanguage,
-            secondaryPreferredSubtitleLanguage = playerSettingsUiState.secondaryPreferredSubtitleLanguage,
-            deviceLanguages = DeviceLanguagePreferences.preferredLanguageCodes(),
-        )
+        // WatchParty (point 5): the language of the source comes first when subtitles follow it.
+        (
+            listOfNotNull(sourceLanguageSubtitleTarget) +
+                resolvePreferredSubtitleLanguageTargets(
+                    preferredSubtitleLanguage = playerSettingsUiState.preferredSubtitleLanguage,
+                    secondaryPreferredSubtitleLanguage = playerSettingsUiState.secondaryPreferredSubtitleLanguage,
+                    deviceLanguages = DeviceLanguagePreferences.preferredLanguageCodes(),
+                )
+            ).distinct()
     }
     val primaryTarget = preferredSubtitleTargets.firstOrNull()
 
