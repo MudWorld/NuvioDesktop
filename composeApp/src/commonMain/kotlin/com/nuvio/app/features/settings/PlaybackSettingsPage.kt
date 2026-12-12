@@ -152,6 +152,9 @@ internal fun LazyListScope.playbackSettingsContent(
             libassRenderScale = libassRenderScale,
         )
     }
+    item {
+        WatchPartyPlaybackExtrasSection(isTablet = isTablet)
+    }
 }
 
 private fun formatStep(value: Float): String {

@@ -43,7 +43,19 @@ object ThemeSettingsRepository {
     private val _sourceLanguageMode = MutableStateFlow(SourceLanguageMode.GERMAN_ONLY)
     val sourceLanguageMode: StateFlow<SourceLanguageMode> = _sourceLanguageMode.asStateFlow()
 
-    fun effectiveSourceLanguageMode(): SourceLanguageMode {
+    /**
+     * The source language for [contentId] (default: the title currently open or playing). A per-title
+     * DE/EN choice ([SourceLanguageOverride]) wins over the device setting.
+     */
+    fun effectiveSourceLanguageMode(
+        contentId: String? = SourceLanguageOverride.activeContentId,
+    ): SourceLanguageMode {
+        ensureLoaded()
+        return SourceLanguageOverride.modeFor(contentId) ?: _sourceLanguageMode.value
+    }
+
+    /** The device-wide source language, ignoring any per-title choice. */
+    fun deviceSourceLanguageMode(): SourceLanguageMode {
         ensureLoaded()
         return _sourceLanguageMode.value
     }

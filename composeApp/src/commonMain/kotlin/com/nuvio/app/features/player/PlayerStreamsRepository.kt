@@ -233,7 +233,11 @@ object PlayerStreamsRepository {
         } else {
             PluginsUiState(pluginsEnabled = false)
         }
-        val requestKey = "$type::$videoId::$season::$episode::pluginsGrouped=${pluginUiState.groupStreamsByRepository}"
+        if (!panelName.contains("download", ignoreCase = true)) {
+            com.nuvio.app.features.settings.SourceLanguageOverride.setActiveContent(videoId)
+        }
+        val sourceLangCode = com.nuvio.app.features.settings.ThemeSettingsRepository.effectiveSourceLanguageMode(videoId).code
+        val requestKey = "$type::$videoId::$season::$episode::pluginsGrouped=${pluginUiState.groupStreamsByRepository}::sourceLang=$sourceLangCode"
         PluginRepository.setLocalPluginSearchPaused(false)
         val current = stateFlow.value
         val cachedKey = requestKeyHolder()

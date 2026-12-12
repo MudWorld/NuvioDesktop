@@ -94,6 +94,8 @@ internal object NativePlayerBridge {
     external fun audioTracksJson(handle: Long): String
     external fun subtitleTracksJson(handle: Long): String
     external fun stringProperty(handle: Long, name: String): String
+    /** WatchParty (Windows): set any mpv property, e.g. "af" (night mode) or "secondary-sid". */
+    external fun setMpvStringProperty(handle: Long, name: String, value: String)
     external fun selectAudioTrack(handle: Long, trackId: Int)
     external fun setAudioLanguages(handle: Long, languages: String)
     external fun selectSubtitleTrack(handle: Long, trackId: Int)
@@ -311,6 +313,8 @@ internal object NativePlayerBridge {
             "party.css" to readResourceBytes("/player-ui/party.css"),
             "party.js" to readResourceBytes("/player-ui/party.js"),
             "loading-indicator.js" to readResourceBytes("/player-ui/loading-indicator.js"),
+            "wp-extras.js" to readResourceBytes("/player-ui/wp-extras.js"),
+            "wp-extras.css" to readResourceBytes("/player-ui/wp-extras.css"),
             "fonts/jetbrains_sans_regular.ttf" to readResourceBytes(
                 "/composeResources/nuvio.composeapp.generated.resources/font/jetbrains_sans_regular.ttf",
             ),

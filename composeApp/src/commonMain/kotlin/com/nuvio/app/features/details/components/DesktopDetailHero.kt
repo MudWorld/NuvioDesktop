@@ -219,6 +219,7 @@ fun DesktopDetailHero(
     onWatchedClick: () -> Unit,
     onSaveClick: () -> Unit,
     onSaveLongClick: (() -> Unit)?,
+    extraActions: List<DetailSecondaryAction> = emptyList(),
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val space = NuvioTokens.Space
@@ -355,6 +356,7 @@ fun DesktopDetailHero(
                         onClick = onSaveClick,
                         onLongClick = onSaveLongClick,
                     ))
+                    addAll(extraActions)
                 },
                 isTablet = true,
                 onPlayClick = onPlayClick,

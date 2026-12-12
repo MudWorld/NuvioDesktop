@@ -1054,7 +1054,7 @@ internal fun MainAppContent(
                             downloadedItem.streamSubtitle,
                             downloadedItem.providerName,
                         ).joinToString(" · "),
-                        sourceMode = ThemeSettingsRepository.effectiveSourceLanguageMode(),
+                        sourceMode = ThemeSettingsRepository.effectiveSourceLanguageMode(videoId),
                     )
                 val localSourceUrl = downloadedItem
                     ?.takeIf { downloadMatchesLanguage }

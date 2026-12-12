@@ -135,6 +135,8 @@ internal data class PartyInfo(
     val id: String,
     val code: String,
     @SerialName("host_member_id") val hostMemberId: String? = null,
+    /** WatchParty: 4-digit room PIN, valid for 2 hours after the party was created. */
+    val pin: String? = null,
     @SerialName("host_only") val hostOnly: Boolean = false,
     val media: PartyMedia,
     val playback: PartyPlayback? = null,
@@ -201,6 +203,7 @@ internal fun partyErrorOf(code: String?): PartyError? = when (code) {
 data class ActiveParty(
     val id: String,
     val code: String,
+    val pin: String? = null,
     val memberId: String,
     val hostMemberId: String?,
     val members: List<PartyMember>,
