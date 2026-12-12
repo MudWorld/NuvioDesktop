@@ -776,11 +776,28 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             )
         } else {
             EpisodeShuffleRepository.shuffle.clearSelection(profileId, parentMetaId, ShuffleSurface.PLAYBACK)
-            PlayerNextEpisodeRules.resolveNextEpisode(
+            var candidate = PlayerNextEpisodeRules.resolveNextEpisode(
                 videos = playerMetaVideos,
                 currentSeason = curSeason,
                 currentEpisode = curEpisode,
             )
+            // WatchParty (point 7): skip filler and recap episodes when the user wants that.
+            if (WatchPartyPlayerExtras.current().skipFillerEpisodes) {
+                var hops = 0
+                while (candidate != null && hops < 200 &&
+                    com.nuvio.app.features.details.AnimeFillerRepository.kindOf(parentMetaId, candidate.season, candidate.episode) != null
+                ) {
+                    val season = candidate.season ?: break
+                    val episode = candidate.episode ?: break
+                    candidate = PlayerNextEpisodeRules.resolveNextEpisode(
+                        videos = playerMetaVideos,
+                        currentSeason = season,
+                        currentEpisode = episode,
+                    )
+                    hops += 1
+                }
+            }
+            candidate
         }
         val nextSeason = nextVideo?.season
         val nextEpisode = nextVideo?.episode

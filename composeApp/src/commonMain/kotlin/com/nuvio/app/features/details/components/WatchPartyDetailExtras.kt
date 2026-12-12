@@ -1,6 +1,7 @@
 package com.nuvio.app.features.details.components
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
@@ -19,6 +20,7 @@ import com.nuvio.app.features.settings.ThemeSettingsRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.wp_cancel
+import nuvio.composeapp.generated.resources.wp_remote_play_on
 import nuvio.composeapp.generated.resources.wp_reset_progress
 import nuvio.composeapp.generated.resources.wp_reset_progress_confirm
 import nuvio.composeapp.generated.resources.wp_reset_progress_confirm_body
@@ -46,6 +48,28 @@ fun watchPartyDetailExtraActions(meta: MetaDetails): List<DetailSecondaryAction>
     val progressState by WatchProgressRepository.uiState.collectAsStateWithLifecycle()
     val hasProgress = progressState.entries.any { it.parentMetaId == meta.id }
     var confirmReset by remember(meta.id) { mutableStateOf(false) }
+    var showRemote by remember(meta.id) { mutableStateOf(false) }
+    val remoteDevices by com.nuvio.app.features.remote.RemoteControlRepository.devices.collectAsStateWithLifecycle()
+
+    if (showRemote) {
+        // Series: continue where the last progress was, else first episode of season 1.
+        val last = progressState.entries.filter { it.parentMetaId == meta.id }.maxByOrNull { it.lastUpdatedEpochMs }
+        val firstEpisode = meta.videos.filter { (it.season ?: 0) > 0 }
+            .minWithOrNull(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
+        val season = if (meta.type == "series") last?.seasonNumber ?: firstEpisode?.season else null
+        val episode = if (meta.type == "series") last?.episodeNumber ?: firstEpisode?.episode else null
+        com.nuvio.app.features.remote.RemoteControlDialog(
+            media = com.nuvio.app.features.remote.RemoteMedia(
+                type = meta.type,
+                id = meta.id,
+                season = season,
+                episode = episode,
+                title = meta.name,
+                poster = meta.poster,
+            ),
+            onDismiss = { showRemote = false },
+        )
+    }
 
     if (confirmReset) {
         AlertDialog(
@@ -72,6 +96,7 @@ fun watchPartyDetailExtraActions(meta: MetaDetails): List<DetailSecondaryAction>
         },
     )
     val resetLabel = stringResource(Res.string.wp_reset_progress)
+    val remoteLabel = stringResource(Res.string.wp_remote_play_on)
     return buildList {
         add(
             DetailSecondaryAction(
@@ -87,6 +112,16 @@ fun watchPartyDetailExtraActions(meta: MetaDetails): List<DetailSecondaryAction>
                 },
             ),
         )
+        // Point 21: iPad / iPhone send this title to a PC of the same account.
+        if (!com.nuvio.app.isDesktop && remoteDevices.values.any { it.platform == "pc" }) {
+            add(
+                DetailSecondaryAction(
+                    label = remoteLabel,
+                    icon = Icons.Default.Cast,
+                    onClick = { showRemote = true },
+                ),
+            )
+        }
         if (hasProgress) {
             add(
                 DetailSecondaryAction(

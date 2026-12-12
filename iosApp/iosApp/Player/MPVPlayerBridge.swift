@@ -205,6 +205,8 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
     func getPlaybackSpeed() -> Float { playerVC?.currentSpeed ?? 1.0 }
     func getErrorMessage() -> String { playerVC?.currentErrorMessage ?? "" }
     func getProperty(name: String) -> String { playerVC?.getString(name) ?? "" }
+    // WatchParty: night mode ("af"), volume boost ("volume-max"/"volume"), second subtitle ("secondary-sid").
+    func setProperty(name: String, value: String) { playerVC?.setStringPropertyPublic(name, value) }
 
     func destroy() {
         playerVC?.systemControlHandler = nil
@@ -1319,6 +1321,11 @@ final class MPVPlayerViewController: UIViewController {
         guard mpv != nil else { return }
         var data: Int = flag ? 1 : 0
         mpv_set_property(mpv, name, MPV_FORMAT_FLAG, &data)
+    }
+
+    fileprivate func setStringPropertyPublic(_ name: String, _ value: String) {
+        guard mpv != nil else { return }
+        setStringProperty(name, value)
     }
 
     private func setStringProperty(_ name: String, _ value: String) {
