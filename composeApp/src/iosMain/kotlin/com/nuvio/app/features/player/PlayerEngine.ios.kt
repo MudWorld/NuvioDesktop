@@ -148,6 +148,33 @@ actual fun PlatformPlayerSurface(
                 bridge.setMuted(muted)
             }
 
+            // WatchParty (16): night mode compresses loud and quiet parts.
+            override fun setNightMode(enabled: Boolean) {
+                bridge.setProperty("af", if (enabled) NIGHT_MODE_AUDIO_FILTER else "")
+            }
+
+            // WatchParty (16): allow up to 200 % volume. The system volume stays 100 %, mpv amplifies.
+            override fun setVolumeBoost(enabled: Boolean) {
+                bridge.setProperty("volume-max", if (enabled) "200" else "100")
+                bridge.setProperty("volume", if (enabled) "200" else "100")
+            }
+
+            override val supportsSecondarySubtitle: Boolean
+                get() = true
+
+            // WatchParty (12): second subtitle line via mpv secondary-sid.
+            override fun selectSecondarySubtitleTrack(index: Int) {
+                if (index < 0) {
+                    bridge.setProperty("secondary-sid", "no")
+                    return
+                }
+                val count = bridge.getSubtitleTrackCount()
+                val trackId = (0 until count).firstNotNullOfOrNull { at ->
+                    if (bridge.getSubtitleTrackIndex(at) == index) bridge.getSubtitleTrackId(at).toIntOrNull() else null
+                } ?: return
+                bridge.setProperty("secondary-sid", trackId.toString())
+            }
+
             override fun getAudioTracks(): List<AudioTrack> {
                 val count = bridge.getAudioTrackCount()
                 return (0 until count).map { i ->

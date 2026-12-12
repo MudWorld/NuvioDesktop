@@ -50,6 +50,46 @@ internal fun PlayerScreenRuntime.BindWatchPartyExtrasEffects() {
         SourceLanguageOverride.setActiveContent(parentMetaId)
     }
 
+    // Point 7: filler data for "skip filler" also when the player was opened from Continue Watching.
+    LaunchedEffect(playerMeta?.id, playerMetaVideos.size) {
+        playerMeta?.let { com.nuvio.app.features.details.AnimeFillerRepository.ensureLoaded(it) }
+    }
+
+    // Point 21: the PC is a remote-control receiver (iPad / iPhone send the commands).
+    if (com.nuvio.app.features.remote.RemoteControlRepository.isReceiver) {
+        LaunchedEffect(Unit) {
+            com.nuvio.app.features.remote.RemoteControlRepository.commands.collect { command ->
+                when (command.action) {
+                    com.nuvio.app.features.remote.RemoteCommand.PLAY_PAUSE -> togglePlayback(revealControls = true)
+                    com.nuvio.app.features.remote.RemoteCommand.SEEK_BY -> seekBy(command.value, revealControls = true)
+                    com.nuvio.app.features.remote.RemoteCommand.SEEK_TO -> finishTimelineSeek(command.value.coerceAtLeast(0L))
+                    com.nuvio.app.features.remote.RemoteCommand.STOP -> requestBack()
+                }
+            }
+        }
+        LaunchedEffect(Unit) {
+            try {
+                while (true) {
+                    val snapshot = playbackSnapshot
+                    com.nuvio.app.features.remote.RemoteControlRepository.updatePlaying(
+                        com.nuvio.app.features.remote.RemotePlaying(
+                            title = listOfNotNull(
+                                title,
+                                activeSeasonNumber?.let { season -> activeEpisodeNumber?.let { "S${season}E$it" } },
+                            ).joinToString(" "),
+                            positionMs = snapshot.positionMs / 5_000L * 5_000L,
+                            durationMs = snapshot.durationMs,
+                            paused = !snapshot.isPlaying,
+                        ),
+                    )
+                    delay(5_000L)
+                }
+            } finally {
+                com.nuvio.app.features.remote.RemoteControlRepository.updatePlaying(null)
+            }
+        }
+    }
+
     // Point 16: night mode and the 200 % volume limit follow the switches live.
     LaunchedEffect(playerController, extras.nightModeEnabled) {
         playerController?.setNightMode(extras.nightModeEnabled)
