@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -117,6 +118,10 @@ fun DetailSeriesContent(
 ) {
     val hasVideos = meta.videos.isNotEmpty()
     if (meta.type != "series" && !hasVideos) return
+    // WatchParty (point 7): filler / recap badges for anime.
+    androidx.compose.runtime.LaunchedEffect(meta.id, meta.videos.size) {
+        com.nuvio.app.features.details.AnimeFillerRepository.ensureLoaded(meta)
+    }
 
     if (meta.videos.isEmpty()) {
         DetailSection(
@@ -897,14 +902,24 @@ private fun EpisodeHorizontalCard(
                 ),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            EpisodeCodeBadge(
-                text = video.episodeBadge(),
-                textSize = metrics.badgeTextSize,
-                radius = metrics.badgeRadius,
-                horizontalPadding = metrics.badgeHorizontalPadding,
-                verticalPadding = metrics.badgeVerticalPadding,
-                backgroundAlpha = 0.42f,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                EpisodeCodeBadge(
+                    text = video.episodeBadge(),
+                    textSize = metrics.badgeTextSize,
+                    radius = metrics.badgeRadius,
+                    horizontalPadding = metrics.badgeHorizontalPadding,
+                    verticalPadding = metrics.badgeVerticalPadding,
+                    backgroundAlpha = 0.42f,
+                )
+                AnimeFillerBadge(
+                    parentMetaId = parentMetaId,
+                    video = video,
+                    textSize = metrics.badgeTextSize,
+                    radius = metrics.badgeRadius,
+                    horizontalPadding = metrics.badgeHorizontalPadding,
+                    verticalPadding = metrics.badgeVerticalPadding,
+                )
+            }
 
             Text(
                 text = video.title,
@@ -1144,6 +1159,43 @@ private fun EpisodeCodeBadge(
     }
 }
 
+/** WatchParty (point 7): small "Filler" / "Recap" badge next to the episode code. */
+@Composable
+private fun AnimeFillerBadge(
+    parentMetaId: String,
+    video: MetaVideo,
+    textSize: androidx.compose.ui.unit.TextUnit,
+    radius: Dp,
+    horizontalPadding: Dp,
+    verticalPadding: Dp,
+) {
+    val kinds by com.nuvio.app.features.details.AnimeFillerRepository.kinds.collectAsStateWithLifecycle()
+    val kind = kinds[parentMetaId]?.get((video.season ?: return) to (video.episode ?: return)) ?: return
+    val label = when (kind) {
+        com.nuvio.app.features.details.AnimeEpisodeKind.FILLER -> stringResource(Res.string.wp_filler)
+        com.nuvio.app.features.details.AnimeEpisodeKind.RECAP -> stringResource(Res.string.wp_recap)
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(radius))
+            .background(
+                if (kind == com.nuvio.app.features.details.AnimeEpisodeKind.FILLER) Color(0xFFB45309) else Color(0xFF4B5563),
+            )
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = textSize,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.sp,
+            ),
+            color = Color.White,
+            maxLines = 1,
+        )
+    }
+}
+
 @Composable
 private fun ImdbEpisodeRatingBadge(
     rating: String,
@@ -1259,17 +1311,29 @@ private fun EpisodeListCard(
                     )
                 }
 
-                EpisodeCodeBadge(
-                    text = video.episodeBadge(),
-                    textSize = sizing.badgeTextSize,
-                    radius = sizing.badgeRadius,
-                    horizontalPadding = sizing.badgeHorizontalPadding,
-                    verticalPadding = sizing.badgeVerticalPadding,
-                    backgroundAlpha = 0.85f,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(start = 8.dp, top = 8.dp),
-                )
+                ) {
+                    EpisodeCodeBadge(
+                        text = video.episodeBadge(),
+                        textSize = sizing.badgeTextSize,
+                        radius = sizing.badgeRadius,
+                        horizontalPadding = sizing.badgeHorizontalPadding,
+                        verticalPadding = sizing.badgeVerticalPadding,
+                        backgroundAlpha = 0.85f,
+                    )
+                    AnimeFillerBadge(
+                        parentMetaId = parentMetaId,
+                        video = video,
+                        textSize = sizing.badgeTextSize,
+                        radius = sizing.badgeRadius,
+                        horizontalPadding = sizing.badgeHorizontalPadding,
+                        verticalPadding = sizing.badgeVerticalPadding,
+                    )
+                }
 
                 Row(
                     modifier = Modifier

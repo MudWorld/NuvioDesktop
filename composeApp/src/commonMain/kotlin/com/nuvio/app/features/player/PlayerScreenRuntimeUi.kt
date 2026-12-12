@@ -5,6 +5,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -858,6 +860,24 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             },
         )
     }
+    // WatchParty extras (iPad / iPhone): ends-at clock, sleep timer, night mode, second subtitle.
+    if (!isDesktop) {
+        AnimatedVisibility(
+            visible = controlsVisible && !folded && !playerControlsLocked && !isInPip && !isPanelOpen,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = modifier,
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                WatchPartyPlayerExtrasBar(
+                    displayedPositionMs = displayedPositionMs,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 76.dp, end = horizontalSafePadding + 16.dp),
+                )
+            }
+        }
+    }
     AnimatedVisibility(
         visible = folded && playerControlsLocked && !isInPip,
         enter = fadeIn(),
@@ -893,7 +913,7 @@ internal fun releaseRetainedPlayerBeforeNavigation(
     }
 }
 
-private fun PlayerScreenRuntime.requestBack() {
+internal fun PlayerScreenRuntime.requestBack() {
     flushWatchProgress()
     val exitingController = playerLifecycleController
     args.onBack { afterRelease, releaseFailed ->

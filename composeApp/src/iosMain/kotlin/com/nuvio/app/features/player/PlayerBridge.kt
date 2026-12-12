@@ -86,6 +86,8 @@ interface NuvioPlayerBridge {
     fun getPlaybackSpeed(): Float
     fun getErrorMessage(): String
     fun getProperty(name: String): String
+    /** WatchParty: set any mpv property (night mode, volume boost, second subtitle). */
+    fun setProperty(name: String, value: String)
     fun destroy()
 }
 

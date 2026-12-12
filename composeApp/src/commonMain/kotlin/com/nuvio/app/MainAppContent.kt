@@ -1154,6 +1154,37 @@ internal fun MainAppContent(
             )
         }
 
+        // WatchParty (point 21): "play this on the PC" from iPad / iPhone.
+        LaunchedEffect(Unit) {
+            if (!ownsAppRuntime) return@LaunchedEffect
+            com.nuvio.app.features.remote.RemoteControlRepository.start()
+            if (!com.nuvio.app.features.remote.RemoteControlRepository.isReceiver) return@LaunchedEffect
+            com.nuvio.app.features.remote.RemoteControlRepository.commands.collect { command ->
+                if (command.action != com.nuvio.app.features.remote.RemoteCommand.OPEN) return@collect
+                val media = command.media ?: return@collect
+                if (navController.currentRoute is PlayerRoute) navController.popBackStack()
+                launchPlaybackWithDownloadPreference(
+                    type = media.type,
+                    videoId = if (media.season != null && media.episode != null) "${media.id}:${media.season}:${media.episode}" else media.id,
+                    parentMetaId = media.id,
+                    parentMetaType = media.type,
+                    title = media.title,
+                    logo = null,
+                    poster = media.poster,
+                    background = null,
+                    seasonNumber = media.season,
+                    episodeNumber = media.episode,
+                    episodeTitle = null,
+                    episodeThumbnail = null,
+                    pauseDescription = null,
+                    resumePositionMs = null,
+                    resumeProgressFraction = null,
+                    manualSelection = false,
+                    startFromBeginning = false,
+                )
+            }
+        }
+
         val onPlay: ContentPlayAction =
             { type, videoId, parentMetaId, parentMetaType, title, logo, poster, background, seasonNumber, episodeNumber, episodeTitle, episodeThumbnail, pauseDescription, resumePositionMs ->
                 launchPlaybackWithDownloadPreference(
