@@ -1267,10 +1267,33 @@ private fun LazyListScope.homeContinueWatchingSections(
     }
     if (!preferences.isVisible) return
 
-    if (continueWatchingItems.isNotEmpty()) {
+    // WatchParty (point 9): new episodes of running series get their own row above Continue Watching.
+    val (newEpisodeItems, regularContinueWatchingItems) = continueWatchingItems.partition { it.isReleaseAlert }
+    if (newEpisodeItems.isNotEmpty()) {
+        item(key = HOME_NEW_EPISODES_SECTION_KEY, contentType = "continue_watching") {
+            val newEpisodesListState = androidx.compose.foundation.lazy.rememberLazyListState()
+            HomeContinueWatchingSection(
+                items = newEpisodeItems,
+                dataSourceKey = dataSourceKey,
+                style = preferences.style,
+                useEpisodeThumbnails = preferences.useEpisodeThumbnails,
+                blurNextUp = preferences.blurNextUp,
+                modifier = Modifier.padding(bottom = 12.dp),
+                title = stringResource(Res.string.wp_new_episodes),
+                sectionPadding = sectionPadding,
+                layout = layout,
+                listState = newEpisodesListState,
+                onItemClick = onItemClick,
+                onItemLongPress = onItemLongPress,
+                disintegrationRequest = disintegrationRequest,
+            )
+        }
+    }
+
+    if (regularContinueWatchingItems.isNotEmpty()) {
         item(key = HOME_CONTINUE_WATCHING_SECTION_KEY, contentType = "continue_watching") {
             HomeContinueWatchingSection(
-                items = continueWatchingItems,
+                items = regularContinueWatchingItems,
                 dataSourceKey = dataSourceKey,
                 style = preferences.style,
                 useEpisodeThumbnails = preferences.useEpisodeThumbnails,
@@ -1310,6 +1333,7 @@ private fun LazyListScope.homeContinueWatchingSections(
 private const val HOME_CATALOG_PREVIEW_LIMIT = 18
 private const val HOME_CONTINUE_WATCHING_SECTION_KEY = "home_continue_watching"
 private const val HOME_UPCOMING_SECTION_KEY = "home_upcoming"
+private const val HOME_NEW_EPISODES_SECTION_KEY = "home_watchparty_new_episodes"
 internal const val HomeContinueWatchingMaxRecentProgressItems = 300
 internal const val HomeNextUpInitialResolutionLimit = 32
 private const val NEXT_UP_RESOLUTION_CONCURRENCY = 4

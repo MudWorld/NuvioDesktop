@@ -835,6 +835,8 @@ val windowsPlayerBridgeCommand = if (missingWindowsPlayerBridgeInputs.isNotEmpty
         "Dwmapi.lib",
         "Shell32.lib",
         "D3d11.lib",
+        // WatchParty: Windows media controls (SMTC) through C++/WinRT.
+        "WindowsApp.lib",
     ).joinToString(" ")
     val powershellCompileCommand = compileCommand.replace("\"", "__DQ__")
     val powershellCommand = """

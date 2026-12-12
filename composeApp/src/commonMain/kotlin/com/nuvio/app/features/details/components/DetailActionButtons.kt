@@ -259,6 +259,8 @@ fun DetailActions(
     onSaveLongClick: (() -> Unit)?,
     /** WatchParty: download button for films, shown next to "Abspielen". */
     downloadAction: DetailSecondaryAction? = null,
+    /** WatchParty: DE/EN per title and "Reset progress" (see [watchPartyDetailExtraActions]). */
+    extraActions: List<DetailSecondaryAction> = emptyList(),
 ) {
     val shuffleAction = onShuffleClick?.let { onClick ->
         DetailSecondaryAction(
@@ -292,6 +294,7 @@ fun DetailActions(
                     onLongClick = onSaveLongClick,
                 ),
             )
+            addAll(extraActions)
         },
         isTablet = isTablet,
         onPlayClick = onPlayClick,

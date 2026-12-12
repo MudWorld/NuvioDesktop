@@ -72,6 +72,7 @@ import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.action_remove
 import nuvio.composeapp.generated.resources.party_behind
 import nuvio.composeapp.generated.resources.party_code_label
+import nuvio.composeapp.generated.resources.wp_party_room_code
 import nuvio.composeapp.generated.resources.party_copy_invite
 import nuvio.composeapp.generated.resources.party_end
 import nuvio.composeapp.generated.resources.party_end_message
@@ -120,6 +121,7 @@ internal fun PartyOverview(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        party.pin?.takeIf { it.isNotBlank() }?.let { pin -> RoomPinSection(pin = pin) }
         CodeSection(
             code = party.code,
             connected = party.connected,
@@ -145,6 +147,29 @@ internal fun PartyOverview(
                 onRemove(member)
             },
             onDismiss = { memberToRemove = null },
+        )
+    }
+}
+
+/** WatchParty point 15: the 4-digit room code, big enough to read from the sofa and type on a TV. */
+@Composable
+private fun RoomPinSection(pin: String) {
+    val tokens = MaterialTheme.nuvio
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = stringResource(Res.string.wp_party_room_code),
+            style = MaterialTheme.typography.labelLarge,
+            color = tokens.colors.textMuted,
+        )
+        Text(
+            text = pin.toCharArray().joinToString(" "),
+            style = MaterialTheme.typography.displayMedium,
+            fontWeight = FontWeight.Bold,
+            color = tokens.colors.textPrimary,
         )
     }
 }

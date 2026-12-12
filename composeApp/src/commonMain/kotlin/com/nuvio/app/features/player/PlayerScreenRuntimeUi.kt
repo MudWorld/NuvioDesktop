@@ -280,6 +280,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
             title = chapter.title ?: stringResource(Res.string.compose_player_chapter_number, index + 1),
         )
     }
+    val wpExtras by WatchPartyPlayerExtras.state.collectAsStateWithLifecycle()
     val playerControlsState = PlayerControlsState(
         chapters = controlChapters,
         chaptersLabel = stringResource(Res.string.compose_player_chapters),
@@ -507,6 +508,21 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
         autoPlayNextEpisodeEnabled = playerSettingsUiState.streamAutoPlayNextEpisodeEnabled,
         autoPlayNextEpisodeLabel = stringResource(Res.string.player_autoplay_next_episode_toggle),
         nextEpisodeDismissLabel = stringResource(Res.string.player_next_episode_dismiss),
+        wpSleepTimerValue = sleepTimer.menuValue(),
+        wpSleepTimerTitle = stringResource(Res.string.wp_sleep_timer),
+        wpSleepTimerOptionLabels = listOf(
+            stringResource(Res.string.wp_sleep_timer_off),
+            stringResource(Res.string.wp_sleep_timer_end_of_episode),
+            stringResource(Res.string.wp_sleep_timer_minutes, 30),
+            stringResource(Res.string.wp_sleep_timer_minutes, 60),
+            stringResource(Res.string.wp_sleep_timer_minutes, 90),
+        ).joinToString("|"),
+        wpEndsAtFormat = stringResource(Res.string.wp_ends_at, "%s"),
+        wpNightModeEnabled = wpExtras.nightModeEnabled,
+        wpNightModeLabel = stringResource(Res.string.wp_night_mode),
+        wpSecondarySubtitleLabel = stringResource(Res.string.wp_secondary_subtitle),
+        wpSecondarySubtitleNoneLabel = stringResource(Res.string.wp_secondary_subtitle_none),
+        wpScrubPreviewEnabled = wpExtras.scrubPreviewEnabled,
     )
     val gestureCallbacks = rememberSurfaceGestureCallbacks()
     val fold = LocalFold.current?.takeIf { !isInPip }
@@ -1008,6 +1024,11 @@ private fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: D
             selectPlaybackSpeed(value.toFloat())
         }
         "streamInfo" -> refreshStreamInfo()
+        "sleepTimer" -> setSleepTimerFromMenu(value.toInt())
+        "toggleNightMode" -> WatchPartyPlayerExtras.update { it.copy(nightModeEnabled = !it.nightModeEnabled) }
+        "selectSecondarySubtitleTrack" -> {
+            secondarySubtitleIndex = value.toInt()
+        }
         "selectChapter" -> {
             selectChapter(value.toInt())
         }

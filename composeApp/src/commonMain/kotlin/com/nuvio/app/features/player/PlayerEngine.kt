@@ -35,6 +35,18 @@ interface PlayerEngineController {
         useCustomSubtitles: Boolean = false,
     ) {}
     fun setSubtitleDelayMs(delayMs: Int) {}
+
+    /** WatchParty (point 16): dynamic range compression for quiet listening. */
+    fun setNightMode(enabled: Boolean) {}
+
+    /** WatchParty (point 16): let the volume go up to 200 % (iPad/iPhone; the PC always allows it). */
+    fun setVolumeBoost(enabled: Boolean) {}
+
+    /** WatchParty (point 12): true when the engine can show a second subtitle at the same time. */
+    val supportsSecondarySubtitle: Boolean get() = false
+
+    /** WatchParty (point 12): show a second embedded subtitle track; a negative index turns it off. */
+    fun selectSecondarySubtitleTrack(index: Int) {}
     fun configureIosVideoOutput(settings: PlayerSettingsUiState) {}
     fun updateNowPlayingMetadata(info: PlayerNowPlayingInfo) {}
     fun clearNowPlayingInfo() {}
@@ -240,6 +252,17 @@ data class PlayerControlsState(
     val autoPlayNextEpisodeEnabled: Boolean = false,
     val autoPlayNextEpisodeLabel: String = "Autoplay next episode",
     val nextEpisodeDismissLabel: String = "Cancel",
+    // WatchParty extras for the PC controls (sleep timer, ends-at clock, night mode, scrub preview).
+    val wpSleepTimerValue: Int = 0,
+    val wpSleepTimerTitle: String = "Sleep timer",
+    /** Labels for [SleepTimerMode.MENU_VALUES], joined with '|'. */
+    val wpSleepTimerOptionLabels: String = "",
+    val wpEndsAtFormat: String = "Ends at %s",
+    val wpNightModeEnabled: Boolean = false,
+    val wpNightModeLabel: String = "Night mode",
+    val wpSecondarySubtitleLabel: String = "Second subtitle",
+    val wpSecondarySubtitleNoneLabel: String = "None",
+    val wpScrubPreviewEnabled: Boolean = false,
     val showSubmitIntro: Boolean = false,
     val showVideoSettings: Boolean = false,
     val showSources: Boolean = false,

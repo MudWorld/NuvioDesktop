@@ -365,6 +365,12 @@ fun LibraryScreen(
                             topPadding = topChromePadding,
                             actions = {
                                 if (sourceMode == LibraryViewMode.Saved) {
+                                    if (onPosterClick != null) {
+                                        LibraryRandomMovieButton(
+                                            items = uiState.items + uiState.sections.flatMap { it.items },
+                                            onOpen = onPosterClick,
+                                        )
+                                    }
                                     LibraryListManagementButton()
                                     val targetLayout = if (displaySettings.layoutMode == LibraryLayoutMode.HORIZONTAL) {
                                         LibraryLayoutMode.VERTICAL

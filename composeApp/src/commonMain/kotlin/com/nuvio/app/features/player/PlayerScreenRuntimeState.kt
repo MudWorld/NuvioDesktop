@@ -301,6 +301,14 @@ internal class PlayerScreenRuntime(
     var subtitleDelayMs by mutableStateOf(0)
     var subtitleAutoSyncState by mutableStateOf(SubtitleAutoSyncUiState())
 
+    // WatchParty extras: sleep timer (10), second subtitle (12), silent source fallback (3).
+    var sleepTimer by mutableStateOf<SleepTimerMode>(SleepTimerMode.Off)
+    var secondarySubtitleIndex by mutableStateOf(-1)
+    var fallbackVideoId: String? = null
+    val fallbackTriedKeys: MutableSet<String> = mutableSetOf()
+    var fallbackAttempts by mutableStateOf(0)
+    var fallbackInFlight: Boolean = false
+
     var lastSyncedSettingsResizeMode: PlayerResizeMode? = null
     var lastResetPlaybackIdentity: PlaybackKey? = null
     var lastResetVideoIdentity: String? = null

@@ -19,7 +19,7 @@ internal val PlayerScreenRuntime.preferredAudioLanguageTargets: List<String>
             contentOriginalLanguage = contentLanguage,
         )
         return if (
-            com.nuvio.app.features.settings.ThemeSettingsRepository.effectiveSourceLanguageMode() ==
+            com.nuvio.app.features.settings.ThemeSettingsRepository.effectiveSourceLanguageMode(parentMetaId) ==
             com.nuvio.app.features.settings.SourceLanguageMode.ENGLISH_ONLY
         ) {
             (listOf("en") + base).distinct()

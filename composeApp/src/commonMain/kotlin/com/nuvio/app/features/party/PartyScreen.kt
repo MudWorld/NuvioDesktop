@@ -68,6 +68,7 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.party_host_hint
 import nuvio.composeapp.generated.resources.party_hosted_by
 import nuvio.composeapp.generated.resources.party_join_action
+import nuvio.composeapp.generated.resources.wp_party_room_code_hint
 import nuvio.composeapp.generated.resources.party_join_description
 import nuvio.composeapp.generated.resources.party_join_title
 import nuvio.composeapp.generated.resources.party_joined_title
@@ -318,6 +319,8 @@ private fun JoinContent(
         previewJob?.cancel()
         previewing = true
         previewJob = scope.launch {
+            // A 4-digit room PIN may be the start of a 6-character code: wait until typing pauses.
+            if (isPartyPin(target)) delay(700)
             val result = PartyRepository.preview(target)
             previewing = false
             val failure = partyErrorOf(result.error)
@@ -410,6 +413,12 @@ private fun JoinContent(
             modifier = Modifier
                 .padding(top = 8.dp)
                 .graphicsLayer { translationX = shake.value.dp.toPx() },
+        )
+        Text(
+            text = stringResource(Res.string.wp_party_room_code_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.colors.textMuted,
+            textAlign = TextAlign.Center,
         )
         AnimatedContent(
             targetState = shownError,

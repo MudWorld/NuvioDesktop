@@ -88,7 +88,8 @@ object StreamsRepository {
             episode = episode,
             manualSelection = manualSelection,
         )
-        val sourceLangCode = com.nuvio.app.features.settings.ThemeSettingsRepository.effectiveSourceLanguageMode().code
+        com.nuvio.app.features.settings.SourceLanguageOverride.setActiveContent(parentMetaId ?: videoId)
+        val sourceLangCode = com.nuvio.app.features.settings.ThemeSettingsRepository.effectiveSourceLanguageMode(parentMetaId ?: videoId).code
         val requestKey = "$requestToken::pluginsGrouped=${pluginUiState.groupStreamsByRepository}::sourceLang=$sourceLangCode"
         val currentState = _uiState.value
         if (

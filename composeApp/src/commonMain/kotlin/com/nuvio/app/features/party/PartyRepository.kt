@@ -681,6 +681,7 @@ object PartyRepository {
         return ActiveParty(
             id = info.id,
             code = info.code,
+            pin = info.pin,
             memberId = self,
             hostMemberId = info.hostMemberId,
             members = members,
@@ -703,10 +704,19 @@ object PartyRepository {
     private const val CLOCK_SAMPLES = 4
 }
 
-fun normalizePartyCode(input: String): String =
-    input.uppercase().filter { it in PARTY_CODE_ALPHABET }
+fun normalizePartyCode(input: String): String {
+    val compact = input.uppercase().filter { it.isLetterOrDigit() }
+    // WatchParty: a 4-digit room PIN may contain 0 and 1, which the 6-character alphabet leaves out.
+    if (compact.isNotEmpty() && compact.length <= PARTY_PIN_LENGTH && compact.all { it in '0'..'9' }) return compact
+    return compact.filter { it in PARTY_CODE_ALPHABET }
+}
 
-fun isValidPartyCode(input: String): Boolean = normalizePartyCode(input).length == PARTY_CODE_LENGTH
+/** True for a 4-digit room PIN (WatchParty), which the server accepts like the 6-character code. */
+fun isPartyPin(input: String): Boolean =
+    normalizePartyCode(input).let { it.length == PARTY_PIN_LENGTH && it.all { ch -> ch in '0'..'9' } }
+
+fun isValidPartyCode(input: String): Boolean =
+    normalizePartyCode(input).length == PARTY_CODE_LENGTH || isPartyPin(input)
 
 fun formatPartyCode(code: String): String =
     normalizePartyCode(code).let { if (it.length == PARTY_CODE_LENGTH) "${it.take(3)} ${it.drop(3)}" else it }
@@ -715,4 +725,5 @@ fun partyInviteLink(code: String): String =
     ServerConfigurationRepository.active.value.backendUrl.trim().trimEnd('/') + "/party/$code"
 
 const val PARTY_CODE_LENGTH = 6
+const val PARTY_PIN_LENGTH = 4
 private const val PARTY_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
