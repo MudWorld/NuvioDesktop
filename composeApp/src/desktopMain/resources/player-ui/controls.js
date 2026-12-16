@@ -3958,7 +3958,7 @@ document.addEventListener("keyup", event => {
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && isPartyConfirmOpen()) {
     event.preventDefault();
-    closePartyConfirm();
+    dismissPartyConfirm();
     return;
   }
   if (event.key === "Escape" && activeModal) {

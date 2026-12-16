@@ -13,6 +13,7 @@ import com.nuvio.app.features.player.menuValue
 import com.nuvio.app.features.player.minutesExpired
 import com.nuvio.app.features.player.nextUntriedStream
 import com.nuvio.app.features.player.remainingMinutes
+import com.nuvio.app.features.player.sourceFailedToStart
 import com.nuvio.app.features.remote.RemoteMedia
 import com.nuvio.app.features.remote.playbackVideoId
 import com.nuvio.app.features.settings.SourceLanguageMode
@@ -82,6 +83,20 @@ class WatchPartyExtrasLogicTest {
         val ranked = listOf("a", "", "b", "c")
         assertEquals("b", nextUntriedStream(ranked, setOf("a")) { it.ifBlank { null } })
         assertNull(nextUntriedStream(ranked, setOf("a", "b", "c")) { it.ifBlank { null } })
+    }
+
+    @Test
+    fun slowSourceOutsideAPartyOnlyCountsWhilePlaying() {
+        assertTrue(sourceFailedToStart(0L, isLoading = true, shouldPlay = true, inParty = false, initialLoadCompleted = false))
+        assertTrue(sourceFailedToStart(60_000L, isLoading = true, shouldPlay = true, inParty = false, initialLoadCompleted = false))
+        assertFalse(sourceFailedToStart(0L, isLoading = true, shouldPlay = false, inParty = false, initialLoadCompleted = false))
+        assertFalse(sourceFailedToStart(500L, isLoading = false, shouldPlay = true, inParty = false, initialLoadCompleted = true))
+    }
+
+    @Test
+    fun partyMemberSwitchesSourceEvenWhileThePartyIsPaused() {
+        assertTrue(sourceFailedToStart(0L, isLoading = true, shouldPlay = false, inParty = true, initialLoadCompleted = false))
+        assertFalse(sourceFailedToStart(0L, isLoading = false, shouldPlay = false, inParty = true, initialLoadCompleted = true))
     }
 
     // --- 10 + 17: sleep timer and ends-at ----------------------------------------------
