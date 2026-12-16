@@ -26,6 +26,7 @@ data class PlayerControlPartyState(
     val nowWatching: String = "",
     val switchLabel: String = "",
     val switchMessage: String = "",
+    val switchPromptToken: Long = 0L,
     val pillMessage: String = "",
     val pillPinned: Boolean = false,
     val message: String = "",

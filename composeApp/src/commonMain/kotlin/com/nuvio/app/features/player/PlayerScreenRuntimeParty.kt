@@ -60,6 +60,10 @@ import com.nuvio.app.features.party.PartyRepository
 import com.nuvio.app.features.party.PartySource
 import com.nuvio.app.features.party.PartyStream
 import com.nuvio.app.features.party.isShareableStreamUrl
+import com.nuvio.app.core.ui.DialogButtonStyle
+import com.nuvio.app.features.party.ConfirmDialog
+import com.nuvio.app.features.party.PartyMove
+import com.nuvio.app.features.party.displayTitle
 import com.nuvio.app.features.party.PartySync
 import com.nuvio.app.features.party.message
 import com.nuvio.app.features.party.UnreadBadge
@@ -80,6 +84,9 @@ import nuvio.composeapp.generated.resources.party_caught_up
 import nuvio.composeapp.generated.resources.party_host_only_note
 import nuvio.composeapp.generated.resources.party_paused_for_you
 import nuvio.composeapp.generated.resources.party_reconnecting
+import nuvio.composeapp.generated.resources.party_switch_confirm
+import nuvio.composeapp.generated.resources.party_switch_message
+import nuvio.composeapp.generated.resources.party_switch_title
 import nuvio.composeapp.generated.resources.party_waiting
 import nuvio.composeapp.generated.resources.party_waiting_for
 import org.jetbrains.compose.resources.getString
@@ -325,11 +332,25 @@ internal fun PlayerScreenRuntime.BindPartyEffects() {
 
     LaunchedEffect(key) {
         partyBehind = false
+        partySwitchPrompt = false
         val previous = partyPreviousKey
         partyPreviousKey = key
         val party = PartyRepository.state.value.party ?: return@LaunchedEffect
         if (previous != null && previous != key && party.media.key == previous) {
             PartyRepository.publishMedia(currentPartyMedia(), positionMs = 0L)
+            return@LaunchedEffect
+        }
+        if (PartySync.moveFor(party, key) == PartyMove.None) return@LaunchedEffect
+        // Wait until the title really plays: the group starts at this position.
+        while (!initialLoadCompleted || !initialSeekApplied || playbackSnapshot.isLoading || playbackSnapshot.positionMs <= 0L) {
+            delay(PARTY_TICK)
+        }
+        val current = PartyRepository.state.value.party ?: return@LaunchedEffect
+        when (PartySync.moveFor(current, key)) {
+            PartyMove.None -> Unit
+            PartyMove.Silent -> switchPartyMedia()
+            // Only once per player: whoever said no is not asked again on every episode.
+            PartyMove.Ask -> if (previous != null) Unit else if (isDesktop) partySwitchPromptToken += 1L else partySwitchPrompt = true
         }
     }
 
@@ -580,6 +601,20 @@ internal fun BoxScope.RenderParty(runtime: PlayerScreenRuntime) {
             onCatchUp = { catchUpWithParty() },
             onDismiss = { showPartyPanel = false },
         )
+        val promptVisible = partySwitchPrompt && party != null && PartySync.moveFor(party, partyKey) == PartyMove.Ask
+        if (promptVisible) {
+            ConfirmDialog(
+                title = stringResource(Res.string.party_switch_title),
+                message = stringResource(Res.string.party_switch_message, currentPartyMedia().displayTitle()),
+                confirmLabel = stringResource(Res.string.party_switch_confirm),
+                confirmStyle = DialogButtonStyle.Primary,
+                onConfirm = {
+                    partySwitchPrompt = false
+                    switchPartyMedia()
+                },
+                onDismiss = { partySwitchPrompt = false },
+            )
+        }
     }
 }
 

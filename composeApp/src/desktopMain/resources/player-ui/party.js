@@ -46,6 +46,7 @@ let partyKnownMemberIds = null;
 let partyCopiedUntil = 0;
 let partyCopiedTimer = 0;
 let partyConfirmHandler = null;
+let partyConfirmClosesPanel = false;
 let partyTab = "party";
 let partyChatSentVisible = false;
 let partyChatReady = false;
@@ -239,8 +240,9 @@ const copyPartyInvite = () => {
   if (activeModal === "party") renderPartyModal();
 };
 
-const showPartyConfirm = ({ title, message, confirmLabel, danger, onConfirm }) => {
+const showPartyConfirm = ({ title, message, confirmLabel, danger, onConfirm, closesPanel = false }) => {
   partyConfirmHandler = onConfirm;
+  partyConfirmClosesPanel = closesPanel;
   partyConfirmTitle.textContent = title || "";
   partyConfirmMessage.textContent = message || "";
   partyConfirmMessage.hidden = !message;
@@ -255,8 +257,31 @@ const showPartyConfirm = ({ title, message, confirmLabel, danger, onConfirm }) =
 
 const closePartyConfirm = () => {
   partyConfirmHandler = null;
+  partyConfirmClosesPanel = false;
   partyConfirm.hidden = true;
   partyPanel.inert = false;
+};
+
+/** Leaves the question; one that opened by itself takes the panel behind it along. */
+const dismissPartyConfirm = () => {
+  const closesPanel = partyConfirmClosesPanel;
+  closePartyConfirm();
+  if (closesPanel) closePlayerModal();
+};
+
+/** The host opened another title while friends are in the party. */
+const askPartySwitch = party => {
+  if (!party.switchMessage) return;
+  if (activeModal !== "party") openPlayerModal("party");
+  setPartyTab("party");
+  showPartyConfirm({
+    title: partyLabel("switchTitle"),
+    message: party.switchMessage,
+    confirmLabel: partyLabel("switchConfirm"),
+    danger: false,
+    closesPanel: true,
+    onConfirm: () => send("partySwitch", 0),
+  });
 };
 
 const isPartyConfirmOpen = () => activeModal === "party" && !partyConfirm.hidden;
@@ -708,6 +733,7 @@ const partyPanelSignature = party => JSON.stringify({
   message: "",
   messageToken: 0,
   panelToken: 0,
+  switchPromptToken: 0,
   copied: partyCopiedUntil > Date.now(),
 });
 
@@ -758,6 +784,9 @@ const applyPartyControls = previous => {
   }
   if ((Number(party.panelToken) || 0) !== (Number(before.panelToken) || 0) && activeModal !== "party" && !state.isInPip) {
     openPlayerModal("party");
+  }
+  if ((Number(party.switchPromptToken) || 0) !== (Number(before.switchPromptToken) || 0) && !state.isInPip) {
+    askPartySwitch(party);
   }
   if (!party.active && before.active) closePartyConfirm();
 };
@@ -833,17 +862,17 @@ partyCloseButton.addEventListener("click", event => {
 
 partyConfirm.addEventListener("click", event => {
   event.stopPropagation();
-  if (event.target === partyConfirm) closePartyConfirm();
+  if (event.target === partyConfirm) dismissPartyConfirm();
 });
 
 partyConfirmCancel.addEventListener("click", event => {
   event.stopPropagation();
-  closePartyConfirm();
+  dismissPartyConfirm();
 });
 
 partyConfirmAccept.addEventListener("click", event => {
   event.stopPropagation();
   const handler = partyConfirmHandler;
-  closePartyConfirm();
+  dismissPartyConfirm();
   if (handler) handler();
 });
