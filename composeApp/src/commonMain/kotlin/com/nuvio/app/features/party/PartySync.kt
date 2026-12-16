@@ -14,6 +14,9 @@ internal sealed interface OwnSeek {
     data object Blocked : OwnSeek
 }
 
+/** What happens to the party when its host opens another title in the player. */
+internal enum class PartyMove { None, Silent, Ask }
+
 internal object PartySync {
     const val NUDGE_START_MS = 250L
     const val NUDGE_STOP_MS = 80L
@@ -61,6 +64,13 @@ internal object PartySync {
             }
             else -> PartyCorrection.InSync
         }
+    }
+
+    /** A host who is alone takes the party along silently; with guests the host is asked first. */
+    fun moveFor(party: ActiveParty, playerKey: String): PartyMove = when {
+        !party.isHost || party.media.key == playerKey -> PartyMove.None
+        party.members.none { it.id != party.memberId } -> PartyMove.Silent
+        else -> PartyMove.Ask
     }
 
     fun coordinatorId(party: ActiveParty): String? {

@@ -297,6 +297,16 @@ class PartySyncTest {
         assertEquals(null, missing.media)
     }
 
+    @Test
+    fun onlyTheHostTakesThePartyToAnotherTitle() {
+        val host = party(memberId = "a", hostMemberId = "a", online = listOf("a", "b"))
+        assertEquals(PartyMove.Ask, PartySync.moveFor(host, "series|tt2|1|1"))
+        assertEquals(PartyMove.None, PartySync.moveFor(host, host.media.key))
+        assertEquals(PartyMove.Silent, PartySync.moveFor(host.copy(members = host.members.take(1)), "series|tt2|1|1"))
+        val guest = party(memberId = "b", hostMemberId = "a", online = listOf("a", "b"))
+        assertEquals(PartyMove.None, PartySync.moveFor(guest, "series|tt2|1|1"))
+    }
+
     private fun party(memberId: String, hostMemberId: String, online: List<String>) = ActiveParty(
         id = "p",
         code = "ABC234",

@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.nuvio.app.features.party.PartyRepository
 import com.nuvio.app.features.settings.SourceLanguageMode
 import com.nuvio.app.features.settings.SourceLanguageOverride
 import com.nuvio.app.features.settings.ThemeSettingsRepository
@@ -37,6 +36,21 @@ internal val PlayerScreenRuntime.sourceLanguageSubtitleTarget: String?
 /** Point 3: the best-ranked stream that was not tried yet. */
 internal fun <T> nextUntriedStream(ranked: List<T>, tried: Set<String>, keyOf: (T) -> String?): T? =
     ranked.firstOrNull { candidate -> keyOf(candidate)?.let { it !in tried } ?: false }
+
+/**
+ * Point 3: true when the source has not started after the grace time. In a watch party the group can be
+ * paused while this device is still loading, so there the pause does not count as "nothing to do".
+ */
+internal fun sourceFailedToStart(
+    positionMs: Long,
+    isLoading: Boolean,
+    shouldPlay: Boolean,
+    inParty: Boolean,
+    initialLoadCompleted: Boolean,
+): Boolean {
+    if (inParty) return !initialLoadCompleted
+    return shouldPlay && !(positionMs > 0L && !isLoading)
+}
 
 internal fun StreamItem.fallbackKey(): String? =
     playerSourceIdentityKey() ?: playableDirectUrl ?: infoHash
@@ -132,9 +146,23 @@ internal fun PlayerScreenRuntime.BindWatchPartyExtrasEffects() {
         (activeSourceIdentityKey ?: url).takeIf { it.isNotBlank() }?.let(fallbackTriedKeys::add)
         val graceMs = if (activeTorrentInfoHash != null) 30_000L else 8_000L
         delay(graceMs)
-        val started = playbackSnapshot.positionMs > 0L && !playbackSnapshot.isLoading
-        if (started || !shouldPlay || errorMessage != null) return@LaunchedEffect
+        val failed = sourceFailedToStart(
+            positionMs = playbackSnapshot.positionMs,
+            isLoading = playbackSnapshot.isLoading,
+            shouldPlay = shouldPlay,
+            inParty = isPartySynced,
+            initialLoadCompleted = initialLoadCompleted,
+        )
+        if (!failed || errorMessage != null) return@LaunchedEffect
         attemptSilentSourceFallback(reason = "timeout")
+    }
+    // Watch party: a source that got stuck in the middle would hold up the whole group.
+    LaunchedEffect(activePlaybackKey, activeSourceUrl, playbackSnapshot.isLoading, initialLoadCompleted) {
+        if (!extras.silentSourceFallbackEnabled || !playbackSnapshot.isLoading || !initialLoadCompleted) return@LaunchedEffect
+        if (activeTorrentInfoHash != null || !activeSourceUrl.orEmpty().startsWith("http", ignoreCase = true)) return@LaunchedEffect
+        delay(PARTY_STALL_MS)
+        if (!isPartySynced || playbackSnapshot.isEnded || errorMessage != null) return@LaunchedEffect
+        attemptSilentSourceFallback(reason = "stall")
     }
     LaunchedEffect(errorMessage) {
         if (errorMessage == null || !extras.silentSourceFallbackEnabled) return@LaunchedEffect
@@ -174,9 +202,7 @@ internal suspend fun sleepTimerLabel(mode: SleepTimerMode): String = when (mode)
 private suspend fun PlayerScreenRuntime.attemptSilentSourceFallback(reason: String) {
     if (fallbackInFlight || fallbackAttempts >= MAX_SILENT_FALLBACKS) return
     val videoId = activeVideoId ?: return
-    // In a watch party only the host may change the source for everybody.
-    val party = PartyRepository.state.value.party
-    if (party != null && isPartySynced && !party.isHost) return
+    // In a watch party everyone plays from their own source, so this only changes this device.
     fallbackInFlight = true
     try {
         var streams = sourceStreamsState.groups.flatMap { it.streams }
@@ -199,7 +225,7 @@ private suspend fun PlayerScreenRuntime.attemptSilentSourceFallback(reason: Stri
         val seriesKey = parentMetaId.takeIf { activeSeasonNumber != null || activeEpisodeNumber != null }
         val ranked = SmartStreamSelector.rank(streams, seriesKey)
         val next = nextUntriedStream(ranked, fallbackTriedKeys) { it.fallbackKey() } ?: return
-        if (reason == "timeout") {
+        if (reason != "error") {
             activeStream?.let { SourcePreferenceRepository.recordFailure(SmartStreamSelector.providerKey(it)) }
         }
         next.fallbackKey()?.let(fallbackTriedKeys::add)
@@ -216,3 +242,4 @@ private suspend fun PlayerScreenRuntime.attemptSilentSourceFallback(reason: Stri
 }
 
 private const val MAX_SILENT_FALLBACKS = 3
+private const val PARTY_STALL_MS = 12_000L
