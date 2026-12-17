@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.settings.SourceLanguageMode
 import com.nuvio.app.features.settings.SourceLanguageOverride
 import com.nuvio.app.features.settings.ThemeSettingsRepository
@@ -11,6 +12,7 @@ import com.nuvio.app.features.streams.SmartStreamSelector
 import com.nuvio.app.features.streams.SourcePreferenceRepository
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.epochMs
+import com.nuvio.app.isDesktop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
@@ -107,13 +109,17 @@ internal fun PlayerScreenRuntime.BindWatchPartyExtrasEffects() {
     // Friends: what runs here, their notifications, and the title for a watch party on request.
     LaunchedEffect(Unit) {
         val friends = com.nuvio.app.features.friends.FriendsRepository
+        val player = com.nuvio.app.features.friends.FriendsPlayer(
+            media = { currentPartyMedia() },
+            isPlaying = { playbackSnapshot.isPlaying },
+        )
+        friends.playerStarted(player)
         try {
-            friends.setPlayer { currentPartyMedia() }
             while (true) {
                 val snapshot = playbackSnapshot
                 if (initialLoadCompleted && errorMessage == null) {
                     friends.reportActivity(
-                        media = currentPartyMedia(),
+                        player = player,
                         positionMs = snapshot.positionMs,
                         durationMs = snapshot.durationMs,
                         paused = !shouldPlay,
@@ -122,15 +128,19 @@ internal fun PlayerScreenRuntime.BindWatchPartyExtrasEffects() {
                 delay(5_000L)
             }
         } finally {
-            friends.setPlayer(null)
-            friends.stopActivity()
+            friends.playerClosed(player)
         }
     }
     LaunchedEffect(Unit) {
         com.nuvio.app.features.friends.FriendsRepository.noticeEvents.collect { notice ->
             // Questions and invitations get their own card with buttons.
             if (notice.invite == null) {
-                showPartyMessage(listOfNotNull(notice.text, notice.detail).joinToString(": "))
+                val text = listOfNotNull(notice.text, notice.detail).joinToString(": ")
+                if (isDesktop) {
+                    showPartyMessage(text)
+                } else {
+                    NuvioToastController.show(text)
+                }
             }
         }
     }

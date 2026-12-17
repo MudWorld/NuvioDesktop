@@ -3,6 +3,7 @@
     <string name="friends_online_count">%1$d online</string>
     <string name="friends_window_button">Freunde, %1$d online</string>
     <string name="friends_open">Freundesliste ausklappen</string>
+    <string name="friends_open_list">Freundesliste öffnen</string>
     <string name="friends_close">Schließen</string>
     <string name="friends_back">Zurück</string>
     <string name="friends_add">Freund hinzufügen</string>
@@ -53,6 +54,7 @@
     <string name="friends_layout">Anzeige</string>
     <string name="friends_layout_bar">Leiste rechts</string>
     <string name="friends_layout_window">Kleines Fenster unten rechts</string>
+    <string name="friends_layout_button">Button unten rechts</string>
     <string name="friends_layout_off">Ausgeblendet</string>
     <string name="friends_notifications">Mitteilungen</string>
     <string name="friends_notify_messages">Neue Nachrichten</string>

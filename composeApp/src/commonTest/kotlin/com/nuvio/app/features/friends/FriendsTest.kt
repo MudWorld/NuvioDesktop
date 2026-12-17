@@ -1,5 +1,10 @@
 package com.nuvio.app.features.friends
 
+import androidx.lifecycle.Lifecycle
+import com.nuvio.app.core.ui.AppFrontTab
+import com.nuvio.app.core.ui.isAppHostFront
+import com.nuvio.app.core.ui.nativeFrontTabChanged
+import com.nuvio.app.features.party.PartyMedia
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -104,5 +109,102 @@ class FriendsTest {
         assertEquals(FriendDay.Earlier, dayOf(noon - 48 * hour, noon))
         // A clock that runs a little ahead must not produce a date.
         assertEquals(FriendDay.Today, dayOf(noon + 30 * hour, noon))
+    }
+
+    @Test
+    fun openChatsKeepsSeparateOwnersAndClosesOnlyItsOwn() {
+        val chats = OpenChats()
+        val tabHost = Any()
+        val sheetHost = Any()
+        assertNull(chats.active)
+
+        chats.open("tom", tabHost)
+        assertEquals("tom", chats.active)
+
+        chats.open("alex", sheetHost)
+        assertEquals("alex", chats.active)
+
+        // Closing the first host leaves the second host's chat open.
+        chats.close(tabHost)
+        assertEquals("alex", chats.active)
+
+        // Re-opening moves that owner to the front; closing the other keeps it active.
+        chats.open("tom", tabHost)
+        assertEquals("tom", chats.active)
+        chats.close(sheetHost)
+        assertEquals("tom", chats.active)
+
+        chats.close(tabHost)
+        assertNull(chats.active)
+    }
+
+    @Test
+    fun pendingJoinIsTakenByOnlyOneHost() {
+        val invite = FriendInvite(
+            id = "inv-1",
+            kind = "invite",
+            from = FriendPerson(userId = "tom", name = "Tom"),
+            code = "ABC234",
+        )
+        val other = invite.copy(id = "inv-2")
+        FriendsRepository.setPendingJoinForTest(invite)
+        assertEquals(invite, FriendsRepository.pendingJoin.value)
+        assertFalse(FriendsRepository.takeJoin(other))
+        assertEquals(invite, FriendsRepository.pendingJoin.value)
+
+        assertTrue(FriendsRepository.takeJoin(invite))
+        assertNull(FriendsRepository.pendingJoin.value)
+        assertFalse(FriendsRepository.takeJoin(invite))
+    }
+
+    @Test
+    fun activePlayerRespectsTakeoverAndResumesLowerPlayer() {
+        val tracker = ActiveFriendsPlayer()
+        var lowerPlaying = true
+        val lower = FriendsPlayer(
+            media = { PartyMedia(type = "movie", metaId = "tt1", metaType = "movie", title = "Dune") },
+            isPlaying = { lowerPlaying },
+        )
+        val upper = FriendsPlayer(
+            media = { PartyMedia(type = "movie", metaId = "tt2", metaType = "movie", title = "Alien") },
+            isPlaying = { true },
+        )
+
+        tracker.started(lower)
+        assertTrue(tracker.canReport(lower))
+        assertTrue(lower.isPlaying())
+        lowerPlaying = false
+        assertFalse(lower.isPlaying())
+
+        tracker.started(upper)
+        assertFalse(tracker.canReport(lower))
+        assertTrue(tracker.canReport(upper))
+
+        // Closing the lower player must not disturb the upper player.
+        assertFalse(tracker.closed(lower))
+        assertEquals(upper, tracker.current)
+
+        // Once the upper player closes, the lower player can resume reporting.
+        assertTrue(tracker.closed(upper))
+        assertNull(tracker.current)
+        assertTrue(tracker.canReport(lower))
+        assertEquals(lower, tracker.current)
+    }
+
+    @Test
+    fun appHostFrontMatchesStartedTabOrOpenDetailPage() {
+        assertTrue(isAppHostFront(Lifecycle.State.STARTED, tabName = "Home", selectedTabName = "home"))
+        assertFalse(isAppHostFront(Lifecycle.State.STARTED, tabName = "Search", selectedTabName = "Home"))
+        assertFalse(isAppHostFront(Lifecycle.State.CREATED, tabName = "Home", selectedTabName = "Home"))
+        assertTrue(isAppHostFront(Lifecycle.State.RESUMED, tabName = null, selectedTabName = "Search"))
+        assertFalse(isAppHostFront(Lifecycle.State.CREATED, tabName = null, selectedTabName = "Search"))
+
+        val before = AppFrontTab.name.value
+        try {
+            nativeFrontTabChanged("Library")
+            assertEquals("Library", AppFrontTab.name.value)
+        } finally {
+            nativeFrontTabChanged(before)
+        }
     }
 }

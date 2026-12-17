@@ -3,10 +3,12 @@ package com.nuvio.app
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.ImageLoader
 import coil3.annotation.ExperimentalCoilApi
@@ -15,12 +17,15 @@ import coil3.request.CachePolicy
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
 import com.nuvio.app.core.poster.CustomPosterFallbackInterceptor
+import com.nuvio.app.core.ui.LocalAppHostFront
 import com.nuvio.app.core.ui.NativeProfileSwitcherController
 import com.nuvio.app.core.ui.NuvioTheme
 import com.nuvio.app.core.ui.addPlatformDecoders
 import com.nuvio.app.core.ui.configurePlatformImageLoader
 import com.nuvio.app.core.ui.desktopUiScaleForWindow
 import com.nuvio.app.core.ui.platformProvidesImageLoader
+import com.nuvio.app.core.ui.rememberAppHostFront
+import com.nuvio.app.features.friends.LocalFriendsBarAllowed
 import com.nuvio.app.features.settings.ThemeSettingsRepository
 import com.nuvio.app.navigation.AppRoute
 import com.nuvio.app.navigation.TabsRoute
@@ -49,27 +54,39 @@ fun App(
     nativeProfileSwitcherController: NativeProfileSwitcherController? = null,
     appGateController: AppGateController? = null,
 ) {
+    val hostFront = rememberAppHostFront(
+        manyHosts = useNativeNavigation,
+        tabName = if (initialRoute is TabsRoute) initialTab.name else null,
+    )
     AppEnvironment {
-        AppGate(
-            initialTab = initialTab,
-            initialRoute = initialRoute,
-            useNativeNavigation = useNativeNavigation,
-            useNativeTabBar = useNativeTabBar,
-            useTabletFloatingTabBar = useTabletFloatingTabBar,
-            ownsAppRuntime = ownsAppRuntime,
-            bypassAppGate = bypassAppGate,
-            renderMainContent = true,
-            onNavigate = onNavigate,
-            onGoBack = onGoBack,
-            onReplace = onReplace,
-            onActivate = onActivate,
-            onAppReady = onAppReady,
-            onMainContentMountChanged = null,
-            onMainContentVisibleChanged = null,
-            onTabTitles = onTabTitles,
-            nativeProfileSwitcherController = nativeProfileSwitcherController,
-            appGateController = appGateController,
-        )
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val friendsBarAllowed = isDesktop || minOf(maxWidth, maxHeight) >= 600.dp
+            CompositionLocalProvider(
+                LocalAppHostFront provides hostFront,
+                LocalFriendsBarAllowed provides friendsBarAllowed,
+            ) {
+                AppGate(
+                    initialTab = initialTab,
+                    initialRoute = initialRoute,
+                    useNativeNavigation = useNativeNavigation,
+                    useNativeTabBar = useNativeTabBar,
+                    useTabletFloatingTabBar = useTabletFloatingTabBar,
+                    ownsAppRuntime = ownsAppRuntime,
+                    bypassAppGate = bypassAppGate,
+                    renderMainContent = true,
+                    onNavigate = onNavigate,
+                    onGoBack = onGoBack,
+                    onReplace = onReplace,
+                    onActivate = onActivate,
+                    onAppReady = onAppReady,
+                    onMainContentMountChanged = null,
+                    onMainContentVisibleChanged = null,
+                    onTabTitles = onTabTitles,
+                    nativeProfileSwitcherController = nativeProfileSwitcherController,
+                    appGateController = appGateController,
+                )
+            }
+        }
     }
 }
 
