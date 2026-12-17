@@ -3,6 +3,8 @@ package com.nuvio.app
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
@@ -138,6 +140,8 @@ internal fun MainTabsDestination(
         )
 
         val isSidebarAlwaysExpanded = useDesktopSidebar && navBarStyleSetting == NavBarStyle.EXPANDED
+        val friendsBarVisible = com.nuvio.app.features.friends.rememberFriendsBarShown()
+        val friendsPreferences by com.nuvio.app.features.friends.FriendsSettings.state.collectAsStateWithLifecycle()
         val friendsBarInset = com.nuvio.app.features.friends.rememberFriendsBarInset(screenWidth)
         val contentStartPadding = if (useDesktopSidebar) {
             if (isSidebarAlwaysExpanded) DesktopSidebarExpandedWidth else DesktopSidebarCollapsedWidth
@@ -253,6 +257,7 @@ internal fun MainTabsDestination(
                 CompositionLocalProvider(
                     LocalNuvioBottomNavigationOverlayPadding provides if (useNativeBottomTabs) 49.dp else if (!isDesktop && !isTabletLayout && navBarStyleSetting != NavBarStyle.CLASSIC) 72.dp else 0.dp,
                     LocalNuvioNavBarScrollState provides navBarScrollState,
+                    com.nuvio.app.features.friends.LocalFriendsBarVisible provides friendsBarVisible,
                 ) {
                     AppTabHost(
                         selectedTab = selectedTab,
@@ -268,6 +273,21 @@ internal fun MainTabsDestination(
                             .then(if (shouldAttachNestedScroll) Modifier.nestedScroll(navBarScrollState.nestedScrollConnection) else Modifier)
                             .padding(innerPadding)
                             .padding(start = contentStartPadding, end = friendsBarInset),
+                    )
+                }
+
+                if (!isDesktop && friendsBarVisible && friendsPreferences.expanded && screenWidth < 1100.dp) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(2.5f)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                com.nuvio.app.features.friends.FriendsSettings.update { it.copy(expanded = false) }
+                            },
                     )
                 }
 

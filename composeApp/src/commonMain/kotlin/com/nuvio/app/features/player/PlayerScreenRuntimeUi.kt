@@ -8,11 +8,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.zIndex
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -691,6 +697,20 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
         }
         if (!isDesktop) {
             RenderParty(runtime = runtime)
+            Box(modifier = panelModifier.zIndex(8f)) {
+                com.nuvio.app.features.friends.FriendPlayerPrompt(
+                    notice = friendPrompt,
+                    visible = friendPrompt != null && !isInPip && !showPartyPanel && !isPanelOpen,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
+                        .padding(
+                            top = if (controlsVisible && !playerControlsLocked) 124.dp else 20.dp,
+                            start = 16.dp,
+                            end = horizontalSafePadding + 16.dp,
+                        ),
+                )
+            }
         }
     }
 }

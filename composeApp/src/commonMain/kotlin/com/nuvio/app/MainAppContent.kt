@@ -207,6 +207,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1197,10 +1198,16 @@ internal fun MainAppContent(
         }
 
         // WatchParty friends: join the watch party of a friend, after an invitation or a "yes" to my question.
-        LaunchedEffect(Unit) {
-            if (!ownsAppRuntime) return@LaunchedEffect
-            com.nuvio.app.features.friends.FriendsRepository.start()
-            com.nuvio.app.features.friends.FriendsRepository.joins.collect { invite ->
+        LaunchedEffect(ownsAppRuntime) {
+            if (ownsAppRuntime) com.nuvio.app.features.friends.FriendsRepository.start()
+        }
+        val hostFrontFlow = com.nuvio.app.core.ui.LocalAppHostFront.current
+        LaunchedEffect(hostFrontFlow) {
+            combine(hostFrontFlow, com.nuvio.app.features.friends.FriendsRepository.pendingJoin) { front, invite ->
+                if (front) invite else null
+            }.collect { invite ->
+                if (invite == null) return@collect
+                if (!com.nuvio.app.features.friends.FriendsRepository.takeJoin(invite)) return@collect
                 val error = invite.code?.let { PartyRepository.join(it) }
                 val party = PartyRepository.state.value.party
                 if (error == null && party != null) {
@@ -2304,16 +2311,42 @@ internal fun MainAppContent(
                 }
             }
 
-            // WatchParty friends: the small window and notification cards. The player shows its own messages.
-            if (ownsAppRuntime && rootContentReady && currentRoute !is PlayerRoute && currentRoute !is StreamRoute) {
+            // WatchParty friends: the small window (PC) / button + sheet/drawer (iOS) and notification cards.
+            // The player shows its own messages.
+            val hostFront by hostFrontFlow.collectAsStateWithLifecycle()
+            if (hostFront && rootContentReady && currentRoute !is PlayerRoute && currentRoute !is StreamRoute) {
                 val barVisible = currentRoute is TabsRoute && com.nuvio.app.features.friends.rememberFriendsBarShown()
+                val friendsBarAllowed = com.nuvio.app.features.friends.LocalFriendsBarAllowed.current
+                val bottomOverlayInset = if (
+                    !isDesktop &&
+                    currentRoute is TabsRoute &&
+                    !useTabletFloatingTabBar &&
+                    !friendsBarAllowed
+                ) {
+                    val useNativeBottomTabs = if (useNativeNavigation) {
+                        useNativeTabBar
+                    } else {
+                        liquidGlassNativeTabBarSupported && liquidGlassNativeTabBarEnabled && initialHomeReady
+                    }
+                    if (useNativeBottomTabs) 56.dp else 72.dp
+                } else {
+                    0.dp
+                }
                 BoxWithConstraints(
                     modifier = Modifier.align(Alignment.BottomEnd).zIndex(16f),
                     contentAlignment = Alignment.BottomEnd,
                 ) {
                     val barInset = if (barVisible) com.nuvio.app.features.friends.rememberFriendsBarInset(maxWidth) else 0.dp
                     Column(
-                        modifier = Modifier.padding(end = 16.dp + barInset, bottom = 16.dp),
+                        modifier = Modifier
+                            .then(
+                                if (isDesktop) {
+                                    Modifier
+                                } else {
+                                    Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.End))
+                                },
+                            )
+                            .padding(start = 16.dp, end = 16.dp + barInset, bottom = 16.dp + bottomOverlayInset),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalAlignment = Alignment.End,
                     ) {
@@ -2324,6 +2357,11 @@ internal fun MainAppContent(
                         )
                     }
                 }
+                com.nuvio.app.features.friends.FriendsIosPanelHost(
+                    barVisible = barVisible,
+                    onOpenMedia = { media -> navController.openPreview(media.toPreview()) },
+                    modifier = Modifier.zIndex(17f),
+                )
                 com.nuvio.app.features.friends.FriendsShareDialog()
             }
 

@@ -104,5 +104,12 @@ class FriendsPicturesTest {
             ),
         )
         picture("6-mitteilungen", 360, 240) { FriendsNotices(barVisible = true) }
+        val ask = FriendInvite("i-prompt", "ask", tom, dune)
+        picture("8-player-hinweis", 360, 180) {
+            FriendPlayerPrompt(
+                notice = FriendNotice("p", FriendNoticeKind.Ask, tom, "Tom möchte bei Dune mitgucken", invite = ask),
+                visible = true,
+            )
+        }
     }
 }

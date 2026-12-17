@@ -66,6 +66,7 @@ import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsClock
 import com.nuvio.app.features.party.PartyAvatar
 import com.nuvio.app.features.party.PartyMember
 import com.nuvio.app.features.party.UnreadBadge
+import com.nuvio.app.isDesktop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -105,6 +106,7 @@ internal fun FriendsPanel(
     onClose: () -> Unit,
     closeIcon: ImageVector,
     modifier: Modifier = Modifier,
+    barAllowed: Boolean = LocalFriendsBarAllowed.current,
 ) {
     val state by FriendsRepository.state.collectAsStateWithLifecycle()
     val page by FriendsPanelController.page.collectAsStateWithLifecycle()
@@ -139,7 +141,7 @@ internal fun FriendsPanel(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    FriendsSettingsContent(state.me)
+                    FriendsSettingsContent(state.me, barAllowed = barAllowed)
                 }
             }
             else -> FriendsListPage(state = state, onClose = onClose, closeIcon = closeIcon)
@@ -408,16 +410,26 @@ private fun AddFriend(outgoing: List<FriendPerson>) {
 
 /** Used in the friends list and on the account page. */
 @Composable
-internal fun FriendsSettingsContent(me: FriendsMe) {
+internal fun FriendsSettingsContent(
+    me: FriendsMe,
+    barAllowed: Boolean = LocalFriendsBarAllowed.current,
+) {
     val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
     SettingsHeading(stringResource(Res.string.friends_layout))
-    ChoiceRow(stringResource(Res.string.friends_layout_bar), preferences.layout == FriendsLayout.Bar) {
-        FriendsSettings.update { it.copy(layout = FriendsLayout.Bar, expanded = true) }
-        FriendsPanelController.windowOpen.value = false
-    }
-    ChoiceRow(stringResource(Res.string.friends_layout_window), preferences.layout == FriendsLayout.Window) {
-        FriendsSettings.update { it.copy(layout = FriendsLayout.Window) }
-        FriendsPanelController.windowOpen.value = true
+    if (isDesktop || barAllowed) {
+        ChoiceRow(stringResource(Res.string.friends_layout_bar), preferences.layout == FriendsLayout.Bar) {
+            FriendsSettings.update { it.copy(layout = FriendsLayout.Bar, expanded = true) }
+            FriendsPanelController.windowOpen.value = false
+        }
+        val windowLabel = stringResource(if (isDesktop) Res.string.friends_layout_window else Res.string.friends_layout_button)
+        ChoiceRow(windowLabel, preferences.layout == FriendsLayout.Window) {
+            FriendsSettings.update { it.copy(layout = FriendsLayout.Window) }
+            if (isDesktop) FriendsPanelController.windowOpen.value = true
+        }
+    } else {
+        ChoiceRow(stringResource(Res.string.friends_layout_button), preferences.layout != FriendsLayout.Off) {
+            FriendsSettings.update { it.copy(layout = FriendsLayout.Window) }
+        }
     }
     ChoiceRow(stringResource(Res.string.friends_layout_off), preferences.layout == FriendsLayout.Off) {
         FriendsSettings.update { it.copy(layout = FriendsLayout.Off) }
@@ -550,7 +562,7 @@ internal fun PanelIcon(
     val tokens = MaterialTheme.nuvio
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(if (isDesktop) 36.dp else 40.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -580,11 +592,11 @@ internal fun PanelButton(
     }
     Box(
         modifier = modifier
-            .height(32.dp)
+            .heightIn(min = if (isDesktop) 32.dp else 36.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(background)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

@@ -11,20 +11,29 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,36 +47,46 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowRight
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
 import com.nuvio.app.core.ui.DialogButtons
 import com.nuvio.app.core.ui.DialogSurface
+import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.NuvioSurfaceCard
 import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.core.ui.PlatformBackHandler
+import com.nuvio.app.core.ui.ResizeForKeyboard
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.party.UnreadBadge
+import com.nuvio.app.isDesktop
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
@@ -76,10 +95,18 @@ import org.jetbrains.compose.resources.stringResource
 internal val FriendsBarCollapsedWidth = 64.dp
 internal val FriendsBarExpandedWidth = 320.dp
 private val FriendsWindowWidth = 340.dp
+private val FriendsIosDrawerWidth = 360.dp
+
+/** False on narrow screens (iPhone) where a permanent right bar does not fit. */
+internal val LocalFriendsBarAllowed = staticCompositionLocalOf { true }
+
+/** True on the tabs screen when the docked right bar is currently shown. */
+internal val LocalFriendsBarVisible = compositionLocalOf { false }
 
 /** Version A is on: the bar stands at the right edge of the main pages. */
 @Composable
 internal fun rememberFriendsBarShown(): Boolean {
+    if (!LocalFriendsBarAllowed.current) return false
     val available by FriendsRepository.available.collectAsStateWithLifecycle()
     val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
     return available && preferences.layout == FriendsLayout.Bar
@@ -97,6 +124,7 @@ internal fun rememberFriendsBarInset(screenWidth: Dp): Dp {
 @Composable
 internal fun FriendsBar(onOpenMedia: (FriendMedia) -> Unit, modifier: Modifier = Modifier) {
     if (!rememberFriendsBarShown()) return
+    if (!isDesktop) ResizeForKeyboard()
     val tokens = MaterialTheme.nuvio
     val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
     val state by FriendsRepository.state.collectAsStateWithLifecycle()
@@ -104,6 +132,13 @@ internal fun FriendsBar(onOpenMedia: (FriendMedia) -> Unit, modifier: Modifier =
         targetValue = if (preferences.expanded) FriendsBarExpandedWidth else FriendsBarCollapsedWidth,
         animationSpec = tween(durationMillis = 200),
     )
+    val contentInsets = if (isDesktop) {
+        Modifier
+    } else {
+        Modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End))
+            .imePadding()
+    }
     Box(
         modifier = modifier
             .fillMaxHeight()
@@ -111,7 +146,8 @@ internal fun FriendsBar(onOpenMedia: (FriendMedia) -> Unit, modifier: Modifier =
             .clipToBounds()
             .background(tokens.colors.surface)
             // Clicks between the entries must not reach the page below.
-            .pointerInput(Unit) { detectTapGestures { } },
+            .pointerInput(Unit) { detectTapGestures { } }
+            .then(contentInsets),
     ) {
         if (preferences.expanded) {
             FriendsPanel(
@@ -169,8 +205,8 @@ internal fun CollapsedFriends(state: FriendsUiState) {
 }
 
 /**
- * Version C: a small window at the bottom right, closed it is only a button. With the bar chosen it
- * still opens where there is no bar, for example from a notification on a title page.
+ * Version C: a small window at the bottom right on desktop; on iOS a compact floating button
+ * that opens [FriendsIosPanelHost] as a sheet (iPhone) or drawer (iPad).
  */
 @Composable
 internal fun FriendsWindow(barVisible: Boolean, onOpenMedia: (FriendMedia) -> Unit, modifier: Modifier = Modifier) {
@@ -178,11 +214,13 @@ internal fun FriendsWindow(barVisible: Boolean, onOpenMedia: (FriendMedia) -> Un
     val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
     val open by FriendsPanelController.windowOpen.collectAsStateWithLifecycle()
     val state by FriendsRepository.state.collectAsStateWithLifecycle()
-    if (!available || barVisible || (preferences.layout != FriendsLayout.Window && !open)) return
+    val showOnIos = !isDesktop && !open && preferences.layout != FriendsLayout.Off
+    val showOnDesktop = isDesktop && (preferences.layout == FriendsLayout.Window || open)
+    if (!available || barVisible || (!showOnIos && !showOnDesktop)) return
     val tokens = MaterialTheme.nuvio
     BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.BottomEnd) {
         val shape = RoundedCornerShape(16.dp)
-        if (open) {
+        if (isDesktop && open) {
             FriendsPanel(
                 onOpenMedia = onOpenMedia,
                 onClose = { FriendsPanelController.windowOpen.value = false },
@@ -220,6 +258,81 @@ internal fun FriendsWindow(barVisible: Boolean, onOpenMedia: (FriendMedia) -> Un
     }
 }
 
+/** iOS: sheet on iPhone / narrow split, slide-over drawer on iPad when opened outside the bar. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun FriendsIosPanelHost(
+    barVisible: Boolean,
+    onOpenMedia: (FriendMedia) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (isDesktop || barVisible) return
+    val available by FriendsRepository.available.collectAsStateWithLifecycle()
+    val open by FriendsPanelController.windowOpen.collectAsStateWithLifecycle()
+    if (!available || !open) return
+    val barAllowed = LocalFriendsBarAllowed.current
+    val close = { FriendsPanelController.windowOpen.value = false }
+    val openMedia: (FriendMedia) -> Unit = { media ->
+        close()
+        onOpenMedia(media)
+    }
+    if (!barAllowed) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        NuvioModalBottomSheet(
+            onDismissRequest = close,
+            sheetState = sheetState,
+            containerColor = MaterialTheme.nuvio.colors.surface,
+            fullHeight = true,
+        ) {
+            ResizeForKeyboard()
+            FriendsPanel(
+                onOpenMedia = openMedia,
+                onClose = close,
+                closeIcon = Icons.Rounded.Close,
+                barAllowed = false,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .imePadding(),
+            )
+        }
+    } else {
+        PlatformBackHandler(enabled = true, onBack = close)
+        ResizeForKeyboard()
+        Box(modifier = modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = close,
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.85f)
+                    .widthIn(max = FriendsIosDrawerWidth)
+                    .background(MaterialTheme.nuvio.colors.surface)
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End))
+                    .imePadding(),
+            ) {
+                FriendsPanel(
+                    onOpenMedia = openMedia,
+                    onClose = close,
+                    closeIcon = Icons.Rounded.KeyboardDoubleArrowRight,
+                    barAllowed = true,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
+}
+
 /** Notifications as small cards. The player shows them itself, nothing of Compose lies above its picture. */
 @Composable
 internal fun FriendsNotices(barVisible: Boolean, modifier: Modifier = Modifier) {
@@ -243,26 +356,68 @@ internal fun FriendsNotices(barVisible: Boolean, modifier: Modifier = Modifier) 
 
 @Composable
 private fun NoticeCard(notice: FriendNotice, barVisible: Boolean) {
+    val friendId = notice.friend?.userId
+    val invite = notice.invite
+    NoticeCardSurface(
+        notice = notice,
+        onClick = {
+            FriendsRepository.dismissNotice(notice.id)
+            val target = if (friendId == null || invite != null || notice.kind == FriendNoticeKind.Request) {
+                FriendsPage.List
+            } else {
+                FriendsPage.Person(friendId)
+            }
+            FriendsPanelController.show(target, inBar = barVisible)
+        },
+        modifier = Modifier.widthIn(max = FriendsWindowWidth).fillMaxWidth(),
+    )
+}
+
+/** iOS player: invitation / "watch along?" prompt card with direct Accept / Decline buttons. */
+@Composable
+internal fun FriendPlayerPrompt(
+    notice: FriendNotice?,
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible && notice != null,
+        modifier = modifier,
+        enter = fadeIn(tween(200)) + slideInVertically(tween(200)) { -it / 4 },
+        exit = fadeOut() + slideOutVertically { -it / 4 },
+    ) {
+        notice?.let {
+            NoticeCardSurface(
+                notice = it,
+                onClick = null,
+                modifier = Modifier.widthIn(max = FriendsWindowWidth).fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NoticeCardSurface(
+    notice: FriendNotice,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
     val tokens = MaterialTheme.nuvio
     val shape = RoundedCornerShape(12.dp)
     val invite = notice.invite
-    val friendId = notice.friend?.userId
     Column(
-        modifier = Modifier
-            .width(FriendsWindowWidth)
+        modifier = modifier
             .shadow(12.dp, shape)
             .clip(shape)
             .background(tokens.colors.surface)
             .border(1.dp, tokens.colors.borderDefault, shape)
-            .clickable {
-                FriendsRepository.dismissNotice(notice.id)
-                val target = if (friendId == null || invite != null || notice.kind == FriendNoticeKind.Request) {
-                    FriendsPage.List
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(onClick = onClick)
                 } else {
-                    FriendsPage.Person(friendId)
-                }
-                FriendsPanelController.show(target, inBar = barVisible)
-            }
+                    Modifier.pointerInput(Unit) { detectTapGestures { } }
+                },
+            )
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -328,6 +483,7 @@ internal fun FriendsShareDialog() {
     }
     DialogSurface(
         onDismissRequest = close,
+        modifier = if (isDesktop) Modifier else Modifier.imePadding(),
         title = stringResource(Res.string.friends_share_title),
         message = title.title,
     ) {
@@ -392,13 +548,26 @@ internal fun FriendsSettingsCard() {
     val available by FriendsRepository.available.collectAsStateWithLifecycle()
     if (!available) return
     val state by FriendsRepository.state.collectAsStateWithLifecycle()
+    val inBar = LocalFriendsBarVisible.current
     NuvioSurfaceCard {
-        Text(
-            text = stringResource(Res.string.friends_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(Res.string.friends_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            PanelButton(
+                text = stringResource(Res.string.friends_open_list),
+                primary = true,
+            ) {
+                FriendsPanelController.show(FriendsPage.List, inBar = inBar)
+            }
+        }
         FriendsSettingsContent(state.me)
     }
 }

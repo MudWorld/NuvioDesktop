@@ -15,6 +15,7 @@ import com.nuvio.app.features.party.messageRes
 import com.nuvio.app.features.profiles.AvatarRepository
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.isDesktop
+import com.nuvio.app.isIos
 import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.broadcastFlow
 import io.github.jan.supabase.realtime.channel
@@ -65,6 +66,48 @@ import org.jetbrains.compose.resources.getString
 import kotlin.math.abs
 import kotlin.random.Random
 
+/** The PC, the iPad and the iPhone have the friends list. */
+internal val friendsSupported: Boolean get() = isDesktop || isIos
+
+/** The player that runs right now: its title, and whether the picture moves. */
+class FriendsPlayer(val media: () -> PartyMedia, val isPlaying: () -> Boolean)
+
+internal class OpenChats {
+    private val owners = LinkedHashMap<Any, String>()
+    val active: String? get() = owners.values.lastOrNull()
+
+    fun open(userId: String, owner: Any) {
+        owners.remove(owner)
+        owners[owner] = userId
+    }
+
+    fun close(owner: Any) {
+        owners.remove(owner)
+    }
+}
+
+internal class ActiveFriendsPlayer {
+    var current: FriendsPlayer? = null
+        private set
+
+    fun started(player: FriendsPlayer) {
+        current = player
+    }
+
+    /** Returns true when [player] was the active one and is now cleared. */
+    fun closed(player: FriendsPlayer): Boolean {
+        if (current !== player) return false
+        current = null
+        return true
+    }
+
+    /** Returns true when [player] may report now (resuming if nothing is above it). */
+    fun canReport(player: FriendsPlayer): Boolean {
+        val active = current ?: player.also { current = it }
+        return active === player
+    }
+}
+
 /** A short notification; [invite] is set when it can be answered. */
 data class FriendNotice(
     val id: String,
@@ -96,6 +139,7 @@ object FriendsRepository {
     private const val ACTIVITY_INTERVAL_MS = 45_000L
     private const val ACTIVITY_MIN_GAP_MS = 5_000L
     private const val SEEK_MS = 15_000L
+    private const val BACKGROUND_GRACE_MS = 1_000L
     private val EVENTS = listOf(
         "status", "message", "read", "read_here", "request", "friend_added", "friend_removed",
         "invite", "invite_closed", "declined",
@@ -123,9 +167,9 @@ object FriendsRepository {
     /** Every new notice once, for the player that shows its own short messages. */
     val noticeEvents: SharedFlow<FriendNotice> = _noticeEvents.asSharedFlow()
 
-    private val _joins = MutableSharedFlow<FriendInvite>(extraBufferCapacity = 4)
-    /** Invitations the app should join now. */
-    val joins: SharedFlow<FriendInvite> = _joins.asSharedFlow()
+    private val _pendingJoin = MutableStateFlow<FriendInvite?>(null)
+    /** Invitation the app should join now. The screen in front takes it with [takeJoin]. */
+    val pendingJoin: StateFlow<FriendInvite?> = _pendingJoin.asStateFlow()
 
     private val _home = MutableStateFlow(FriendsHome())
     val home: StateFlow<FriendsHome> = _home.asStateFlow()
@@ -144,26 +188,31 @@ object FriendsRepository {
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     /** True when this device, account and profile have a friends list. */
-    val available: StateFlow<Boolean> = account.map { isDesktop && it != null }
+    val available: StateFlow<Boolean> = account.map { friendsSupported && it != null }
         .stateIn(scope, SharingStarted.Eagerly, false)
 
     private var started = false
     private var channel: RealtimeChannel? = null
     private var channelJobs: List<Job> = emptyList()
-    private var openChat: String? = null
+    /** Chats on the screen by the place that shows them; iOS can have the same one in two hosts. */
+    private val openChats = OpenChats()
+    private val openChat: String? get() = openChats.active
     private var inForeground = true
+    /** iOS: the app slept, so what changed meanwhile is no news any more. */
+    private var resuming = false
     private var clockOffsetMs = 0L
     private val lastNotice = mutableMapOf<String, Long>()
     private val ownQuestions = mutableSetOf<String>()
 
     /** Set by the player: the title that runs, so a question can be answered with a new watch party. */
-    private var playerMedia: (() -> PartyMedia)? = null
+    private val activePlayer = ActiveFriendsPlayer()
+    private val player: FriendsPlayer? get() = activePlayer.current
     private var sentActivity: SentActivity? = null
 
     private class SentActivity(val key: String, val paused: Boolean, val positionMs: Long, val at: Long)
 
     fun start() {
-        if (started || !isDesktop) return
+        if (started || !friendsSupported) return
         started = true
         scope.launch {
             account.collectLatest { userId ->
@@ -173,10 +222,33 @@ object FriendsRepository {
         }
         scope.launch {
             AppForegroundMonitor.events().flowOn(Dispatchers.Main).collect { visibility ->
+                val was = inForeground
                 inForeground = visibility == AppVisibility.Foreground
-                if (inForeground) openChat?.let { markRead(it) }
+                if (inForeground) {
+                    if (!isDesktop && !was && account.value != null) refresh()
+                    openChat?.let { markRead(it) }
+                } else if (!isDesktop) {
+                    resuming = true
+                    scope.launch { leaveActivityInBackground() }
+                }
             }
         }
+    }
+
+    /**
+     * iOS stops a sleeping app within seconds, so a title that does not go on (picture in picture,
+     * AirPlay) is taken back at once. The player reports it again when the app returns.
+     */
+    private suspend fun leaveActivityInBackground() {
+        delay(BACKGROUND_GRACE_MS)
+        if (!inForeground && player?.isPlaying?.invoke() != true) clearActivity()
+    }
+
+    /** True for exactly one caller, so an invitation is joined once. */
+    fun takeJoin(invite: FriendInvite): Boolean = _pendingJoin.compareAndSet(invite, null)
+
+    internal fun setPendingJoinForTest(invite: FriendInvite?) {
+        _pendingJoin.value = invite
     }
 
     fun serverNowMs(): Long = DownloadsClock.nowEpochMs() + clockOffsetMs
@@ -230,20 +302,19 @@ object FriendsRepository {
 
     // ---- chat -------------------------------------------------------------------------
 
-    /** The chat the user looks at, or null. Its messages count as read. */
-    fun setOpenChat(userId: String?) {
+    /** The user looks at this chat, its messages count as read. [owner] is the place that shows it. */
+    fun openChat(userId: String, owner: Any) {
         scope.launch {
-            openChat = userId
-            if (userId == null) return@launch
+            openChats.open(userId, owner)
             dismissNotice("message-$userId")
             loadMessages(userId, before = null)
             if (inForeground && openChat == userId) markRead(userId)
         }
     }
 
-    /** Closes the chat only if it is still the open one (another one may have opened already). */
-    fun closeChat(userId: String) {
-        scope.launch { if (openChat == userId) openChat = null }
+    /** Closes only the chat this place had open (another one may have opened already). */
+    fun closeChat(owner: Any) {
+        scope.launch { openChats.close(owner) }
     }
 
     fun loadOlder(userId: String) {
@@ -355,12 +426,12 @@ object FriendsRepository {
         scope.launch {
             drop(invite.id)
             if (!invite.isAsk) {
-                _joins.emit(invite)
+                _pendingJoin.value = invite
                 call { FriendsApi.inviteDone(invite.id, declined = false) }
                 return@launch
             }
             if (PartyRepository.state.value.party == null) {
-                val media = playerMedia
+                val media = player?.media
                 if (media == null) {
                     call { FriendsApi.inviteDone(invite.id, declined = true) }
                     info(getString(Res.string.friends_notice_nothing_running), null)
@@ -386,14 +457,28 @@ object FriendsRepository {
 
     // ---- what runs here -----------------------------------------------------------------
 
-    fun setPlayer(media: (() -> PartyMedia)?) {
-        scope.launch { playerMedia = media }
+    fun playerStarted(player: FriendsPlayer) {
+        scope.launch { activePlayer.started(player) }
+    }
+
+    /** Ends the report as well, unless the next player has already taken over. */
+    fun playerClosed(player: FriendsPlayer) {
+        scope.launch {
+            if (activePlayer.closed(player)) clearActivity()
+        }
     }
 
     /** Called every few seconds by the player; only real changes and a sign of life go out. */
-    fun reportActivity(media: PartyMedia, positionMs: Long, durationMs: Long, paused: Boolean) {
+    fun reportActivity(player: FriendsPlayer, positionMs: Long, durationMs: Long, paused: Boolean) {
         if (!available.value) return
         scope.launch {
+            // A player further down comes back when the one above it has closed.
+            if (!activePlayer.canReport(player)) return@launch
+            if (!isDesktop && !inForeground && paused) {
+                clearActivity()
+                return@launch
+            }
+            val media = player.media()
             val now = DownloadsClock.nowEpochMs()
             val last = sentActivity
             if (last != null && last.key == media.key && last.paused == paused) {
@@ -409,13 +494,11 @@ object FriendsRepository {
         }
     }
 
-    fun stopActivity() {
-        scope.launch {
-            if (sentActivity == null) return@launch
-            sentActivity = null
-            if (account.value != null) {
-                call { FriendsApi.activity(SyncClientIdentity.currentClientId(), null, 0L, 0L, true) }
-            }
+    private suspend fun clearActivity() {
+        if (sentActivity == null) return
+        sentActivity = null
+        if (account.value != null) {
+            call { FriendsApi.activity(SyncClientIdentity.currentClientId(), null, 0L, 0L, true) }
         }
     }
 
@@ -432,7 +515,7 @@ object FriendsRepository {
         val allowed = FriendsSettings.state.value.allows(
             kind = notice.kind,
             friendId = notice.friend?.userId.orEmpty(),
-            watching = playerMedia != null,
+            watching = player != null,
         )
         if (!allowed) return
         _notices.update { list -> (list.filter { it.id != notice.id } + notice).takeLast(MAX_NOTICES) }
@@ -518,6 +601,7 @@ object FriendsRepository {
         drafts.value = emptyMap()
         ownQuestions.clear()
         lastNotice.clear()
+        _pendingJoin.value = null
         sentActivity = null
         val current = channel ?: return
         channel = null
@@ -536,7 +620,9 @@ object FriendsRepository {
             outgoing = snapshot.outgoing,
             invites = snapshot.invites,
         )
-        if (before.loaded) {
+        val quiet = resuming && inForeground
+        if (quiet) resuming = false
+        if (before.loaded && !quiet) {
             snapshot.friends.forEach { friend -> before.friend(friend.userId)?.let { announceChange(it, friend) } }
         }
         val open = openChat
@@ -645,7 +731,7 @@ object FriendsRepository {
     private suspend fun onInvite(invite: FriendInvite) {
         // The yes to my own question: join right away.
         if (invite.answers != null && ownQuestions.remove(invite.answers)) {
-            _joins.emit(invite)
+            _pendingJoin.value = invite
             call { FriendsApi.inviteDone(invite.id, declined = false) }
             return
         }

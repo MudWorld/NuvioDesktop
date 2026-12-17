@@ -1,5 +1,6 @@
 package com.nuvio.app.features.friends
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,8 +53,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.format.formatLocalTime
+import com.nuvio.app.core.ui.LocalAppHostFront
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.party.PartyRepository
+import com.nuvio.app.features.party.keyboardCrowds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -72,37 +75,44 @@ internal fun FriendPage(
     val now = rememberServerNow()
     val partyState by PartyRepository.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    Column(modifier = Modifier.fillMaxSize()) {
-        PanelHeader(
-            title = friend.name,
-            subtitle = if (friend.activity == null) friendStatusText(friend, now) else null,
-            onBack = { FriendsPanelController.page.value = FriendsPage.List },
-        ) {
-            if (partyState.party != null) {
-                PanelButton(text = stringResource(Res.string.friends_invite_party)) {
-                    scope.launch { FriendsRepository.invite(friend)?.let { showFriendsError(it) } }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val crowded = !together && keyboardCrowds(maxHeight)
+        Column(modifier = Modifier.fillMaxSize()) {
+            PanelHeader(
+                title = friend.name,
+                subtitle = if (friend.activity == null) friendStatusText(friend, now) else null,
+                onBack = { FriendsPanelController.page.value = FriendsPage.List },
+            ) {
+                if (partyState.party != null) {
+                    PanelButton(text = stringResource(Res.string.friends_invite_party)) {
+                        scope.launch { FriendsRepository.invite(friend)?.let { showFriendsError(it) } }
+                    }
+                }
+                PanelIcon(closeIcon, stringResource(Res.string.friends_close), onClose)
+            }
+            AnimatedVisibility(visible = !crowded) {
+                Column {
+                    friend.activity?.let { ActivityCard(friend, it, now, onOpenMedia) }
+                    friend.lastWatched?.takeIf { friend.activity == null }?.let { LastWatchedCard(it, now, onOpenMedia) }
                 }
             }
-            PanelIcon(closeIcon, stringResource(Res.string.friends_close), onClose)
-        }
-        friend.activity?.let { ActivityCard(friend, it, now, onOpenMedia) }
-        friend.lastWatched?.takeIf { friend.activity == null }?.let { LastWatchedCard(it, now, onOpenMedia) }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PageTab(stringResource(Res.string.friends_tab_chat), selected = !together, modifier = Modifier.weight(1f)) {
-                FriendsPanelController.page.value = FriendsPage.Person(friend.userId)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PageTab(stringResource(Res.string.friends_tab_chat), selected = !together, modifier = Modifier.weight(1f)) {
+                    FriendsPanelController.page.value = FriendsPage.Person(friend.userId)
+                }
+                PageTab(stringResource(Res.string.friends_tab_together), selected = together, modifier = Modifier.weight(1f)) {
+                    FriendsPanelController.page.value = FriendsPage.Person(friend.userId, together = true)
+                }
             }
-            PageTab(stringResource(Res.string.friends_tab_together), selected = together, modifier = Modifier.weight(1f)) {
-                FriendsPanelController.page.value = FriendsPage.Person(friend.userId, together = true)
-            }
-        }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (together) {
-                TogetherContent(friend, onOpenMedia)
-            } else {
-                FriendChat(friend, onOpenMedia)
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (together) {
+                    TogetherContent(friend, onOpenMedia)
+                } else {
+                    FriendChat(friend, onOpenMedia)
+                }
             }
         }
     }
@@ -209,9 +219,15 @@ private fun FriendChat(friend: Friend, onOpenMedia: (FriendMedia) -> Unit) {
     val messages = chats[friend.userId]
     val rows = remember(messages) { messages.orEmpty().asReversed() }
     val listState = rememberLazyListState()
-    DisposableEffect(friend.userId) {
-        FriendsRepository.setOpenChat(friend.userId)
-        onDispose { FriendsRepository.closeChat(friend.userId) }
+    val owner = remember { Any() }
+    val hostFront by LocalAppHostFront.current.collectAsStateWithLifecycle()
+    DisposableEffect(friend.userId, hostFront) {
+        if (hostFront) {
+            FriendsRepository.openChat(friend.userId, owner)
+        } else {
+            FriendsRepository.closeChat(owner)
+        }
+        onDispose { FriendsRepository.closeChat(owner) }
     }
     val newest = rows.firstOrNull()
     LaunchedEffect(newest?.key) {
