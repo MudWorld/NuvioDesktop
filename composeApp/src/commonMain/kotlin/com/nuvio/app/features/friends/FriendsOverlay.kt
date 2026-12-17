@@ -147,14 +147,16 @@ internal fun CollapsedFriends(state: FriendsUiState) {
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             items(state.friends, key = { it.userId }) { friend ->
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { FriendsPanelController.show(FriendsPage.Person(friend.userId), inBar = true) },
+                        // Square, so that the dot and the number in the corners stay whole.
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { FriendsPanelController.show(FriendsPage.Person(friend.userId), inBar = true) }
+                        .padding(4.dp),
                 ) {
                     FriendAvatar(friend, size = 40.dp)
                     if (friend.unread > 0) {

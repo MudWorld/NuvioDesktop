@@ -694,7 +694,7 @@ internal fun MediaPoster(media: FriendMedia, width: Dp, modifier: Modifier = Mod
             .width(width)
             .height(width * 1.5f)
             .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.nuvio.colors.surfaceCard),
+            .background(MaterialTheme.nuvio.colors.textPrimary.copy(alpha = 0.08f)),
     ) {
         media.poster?.let {
             AsyncImage(
