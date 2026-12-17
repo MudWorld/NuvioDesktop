@@ -28,3 +28,10 @@ jobs:
           "" | Out-File local.properties
           & .\gradlew.bat :composeApp:desktopTest -x buildWindowsPlayerBridge --tests "com.nuvio.app.features.friends.*" --tests "com.nuvio.app.features.party.*" --tests "com.nuvio.app.features.livetv.*" --no-configuration-cache --no-daemon
           exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: composeApp/build/pictures/*.png
+          if-no-files-found: ignore
+          retention-days: 7

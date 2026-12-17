@@ -124,36 +124,41 @@ internal fun FriendsBar(onOpenMedia: (FriendMedia) -> Unit, modifier: Modifier =
                     .width(FriendsBarExpandedWidth),
             )
         } else {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(top = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                PanelIcon(Icons.Rounded.KeyboardDoubleArrowLeft, stringResource(Res.string.friends_open), {
-                    FriendsPanelController.show(FriendsPage.List, inBar = true)
-                })
-                val waiting = state.incoming.size + state.invites.size
-                if (waiting > 0) {
-                    Box(modifier = Modifier.padding(top = 4.dp).clickable { FriendsPanelController.show(FriendsPage.List, inBar = true) }) {
-                        UnreadBadge(count = waiting)
-                    }
-                }
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+            CollapsedFriends(state)
+        }
+    }
+}
+
+@Composable
+internal fun CollapsedFriends(state: FriendsUiState) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(top = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        PanelIcon(Icons.Rounded.KeyboardDoubleArrowLeft, stringResource(Res.string.friends_open), {
+            FriendsPanelController.show(FriendsPage.List, inBar = true)
+        })
+        val waiting = state.incoming.size + state.invites.size
+        if (waiting > 0) {
+            Box(modifier = Modifier.padding(top = 4.dp).clickable { FriendsPanelController.show(FriendsPage.List, inBar = true) }) {
+                UnreadBadge(count = waiting)
+            }
+        }
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            items(state.friends, key = { it.userId }) { friend ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { FriendsPanelController.show(FriendsPage.Person(friend.userId), inBar = true) },
                 ) {
-                    items(state.friends, key = { it.userId }) { friend ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable { FriendsPanelController.show(FriendsPage.Person(friend.userId), inBar = true) },
-                        ) {
-                            FriendAvatar(friend, size = 40.dp)
-                            if (friend.unread > 0) {
-                                Box(modifier = Modifier.align(Alignment.TopEnd)) { UnreadBadge(count = friend.unread) }
-                            }
-                        }
+                    FriendAvatar(friend, size = 40.dp)
+                    if (friend.unread > 0) {
+                        Box(modifier = Modifier.align(Alignment.TopEnd)) { UnreadBadge(count = friend.unread) }
                     }
                 }
             }
