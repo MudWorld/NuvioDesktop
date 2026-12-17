@@ -104,6 +104,37 @@ internal fun PlayerScreenRuntime.BindWatchPartyExtrasEffects() {
         }
     }
 
+    // Friends: what runs here, their notifications, and the title for a watch party on request.
+    LaunchedEffect(Unit) {
+        val friends = com.nuvio.app.features.friends.FriendsRepository
+        try {
+            friends.setPlayer { currentPartyMedia() }
+            while (true) {
+                val snapshot = playbackSnapshot
+                if (initialLoadCompleted && errorMessage == null) {
+                    friends.reportActivity(
+                        media = currentPartyMedia(),
+                        positionMs = snapshot.positionMs,
+                        durationMs = snapshot.durationMs,
+                        paused = !shouldPlay,
+                    )
+                }
+                delay(5_000L)
+            }
+        } finally {
+            friends.setPlayer(null)
+            friends.stopActivity()
+        }
+    }
+    LaunchedEffect(Unit) {
+        com.nuvio.app.features.friends.FriendsRepository.noticeEvents.collect { notice ->
+            // Questions and invitations get their own card with buttons.
+            if (notice.invite == null) {
+                showPartyMessage(listOfNotNull(notice.text, notice.detail).joinToString(": "))
+            }
+        }
+    }
+
     // Point 16: night mode and the 200 % volume limit follow the switches live.
     LaunchedEffect(playerController, extras.nightModeEnabled) {
         playerController?.setNightMode(extras.nightModeEnabled)
