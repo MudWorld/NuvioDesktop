@@ -283,6 +283,8 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
         )
     }
     val wpExtras by WatchPartyPlayerExtras.state.collectAsStateWithLifecycle()
+    val friendNotices by com.nuvio.app.features.friends.FriendsRepository.notices.collectAsStateWithLifecycle()
+    val friendPrompt = friendNotices.firstOrNull { it.invite != null }
     val playerControlsState = PlayerControlsState(
         chapters = controlChapters,
         chaptersLabel = stringResource(Res.string.compose_player_chapters),
@@ -525,6 +527,12 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
         wpSecondarySubtitleLabel = stringResource(Res.string.wp_secondary_subtitle),
         wpSecondarySubtitleNoneLabel = stringResource(Res.string.wp_secondary_subtitle_none),
         wpScrubPreviewEnabled = wpExtras.scrubPreviewEnabled,
+        wpFriendPromptId = friendPrompt?.id.orEmpty(),
+        wpFriendPromptText = friendPrompt?.text.orEmpty(),
+        wpFriendPromptAccept = stringResource(
+            if (friendPrompt?.invite?.isAsk == true) Res.string.friends_allow else Res.string.friends_join,
+        ),
+        wpFriendPromptDecline = stringResource(Res.string.friends_decline),
     )
     val gestureCallbacks = rememberSurfaceGestureCallbacks()
     val fold = LocalFold.current?.takeIf { !isInPip }
@@ -1045,6 +1053,14 @@ private fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: D
         }
         "streamInfo" -> refreshStreamInfo()
         "sleepTimer" -> setSleepTimerFromMenu(value.toInt())
+        "friendAccept", "friendDecline" -> {
+            val invite = com.nuvio.app.features.friends.FriendsRepository.notices.value.firstNotNullOfOrNull { it.invite }
+            if (invite != null && type == "friendAccept") {
+                com.nuvio.app.features.friends.FriendsRepository.accept(invite)
+            } else if (invite != null) {
+                com.nuvio.app.features.friends.FriendsRepository.decline(invite)
+            }
+        }
         "toggleNightMode" -> WatchPartyPlayerExtras.update { it.copy(nightModeEnabled = !it.nightModeEnabled) }
         "selectSecondarySubtitleTrack" -> {
             secondarySubtitleIndex = value.toInt()

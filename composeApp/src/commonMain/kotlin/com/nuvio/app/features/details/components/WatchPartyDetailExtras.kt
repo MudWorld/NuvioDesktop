@@ -2,6 +2,7 @@ package com.nuvio.app.features.details.components
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
@@ -19,6 +20,7 @@ import com.nuvio.app.features.settings.SourceLanguageOverride
 import com.nuvio.app.features.settings.ThemeSettingsRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.friends_share_title
 import nuvio.composeapp.generated.resources.wp_cancel
 import nuvio.composeapp.generated.resources.wp_remote_play_on
 import nuvio.composeapp.generated.resources.wp_reset_progress
@@ -97,7 +99,30 @@ fun watchPartyDetailExtraActions(meta: MetaDetails): List<DetailSecondaryAction>
     )
     val resetLabel = stringResource(Res.string.wp_reset_progress)
     val remoteLabel = stringResource(Res.string.wp_remote_play_on)
+    val friendsLabel = stringResource(Res.string.friends_share_title)
+    val friendsAvailable by com.nuvio.app.features.friends.FriendsRepository.available.collectAsStateWithLifecycle()
     return buildList {
+        if (friendsAvailable) {
+            add(
+                DetailSecondaryAction(
+                    label = friendsLabel,
+                    icon = Icons.Default.GroupAdd,
+                    onClick = {
+                        com.nuvio.app.features.friends.FriendsPanelController.shareMedia.value =
+                            com.nuvio.app.features.friends.FriendMedia(
+                                type = meta.type,
+                                metaId = meta.id,
+                                metaType = meta.type,
+                                title = meta.name,
+                                poster = meta.poster,
+                                background = meta.background,
+                                releaseInfo = meta.releaseInfo,
+                                description = meta.description,
+                            )
+                    },
+                ),
+            )
+        }
         add(
             DetailSecondaryAction(
                 label = languageLabel,

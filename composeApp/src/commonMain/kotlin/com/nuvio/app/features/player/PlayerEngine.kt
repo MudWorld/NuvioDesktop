@@ -266,6 +266,11 @@ data class PlayerControlsState(
     val wpSecondarySubtitleLabel: String = "Second subtitle",
     val wpSecondarySubtitleNoneLabel: String = "None",
     val wpScrubPreviewEnabled: Boolean = false,
+    /** Question of a friend that can be answered in the player; empty id = none. */
+    val wpFriendPromptId: String = "",
+    val wpFriendPromptText: String = "",
+    val wpFriendPromptAccept: String = "",
+    val wpFriendPromptDecline: String = "",
     val showSubmitIntro: Boolean = false,
     val showVideoSettings: Boolean = false,
     val showSources: Boolean = false,

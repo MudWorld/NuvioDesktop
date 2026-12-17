@@ -1,0 +1,30 @@
+name: Test PC app
+
+# Compiles the PC app and runs its tests for the branch "test-pc". Publishes nothing.
+on:
+  push:
+    branches: [test-pc]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-pc
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Compile and test
+        shell: pwsh
+        run: |
+          "" | Out-File local.properties
+          & .\gradlew.bat :composeApp:desktopTest -x buildWindowsPlayerBridge --tests "com.nuvio.app.features.friends.*" --tests "com.nuvio.app.features.party.*" --tests "com.nuvio.app.features.livetv.*" --no-configuration-cache --no-daemon
+          exit $LASTEXITCODE
