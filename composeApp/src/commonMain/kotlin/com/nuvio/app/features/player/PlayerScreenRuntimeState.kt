@@ -274,6 +274,7 @@ internal class PlayerScreenRuntime(
     var partyBehindMs by mutableStateOf<Long?>(null)
     var partyRateNudge: Float? = null
     var partyPreviousKey: String? = null
+    var partyEpisodeJob: Job? = null
     var partySwitchPrompt by mutableStateOf(false)
     var partySwitchPromptToken by mutableStateOf(0L)
     var partyAppInBackground = false

@@ -57,7 +57,15 @@ import com.nuvio.app.features.party.PartyNotice
 import com.nuvio.app.features.party.PartyPanel
 import com.nuvio.app.features.party.PartyPlayback
 import com.nuvio.app.features.party.PartyRepository
+import com.nuvio.app.features.party.PARTY_SOURCE_POLL_MS
 import com.nuvio.app.features.party.PartySource
+import com.nuvio.app.features.party.PartySeekBrake
+import com.nuvio.app.features.party.PartySourceChoice
+import com.nuvio.app.features.party.choosePartySource
+import com.nuvio.app.features.party.isSearchingPartySource
+import com.nuvio.app.features.details.MetaVideo
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.streams.SmartStreamSelector
 import com.nuvio.app.features.party.PartyStream
 import com.nuvio.app.features.party.isShareableStreamUrl
 import com.nuvio.app.core.ui.DialogButtonStyle
@@ -269,22 +277,69 @@ private fun PlayerScreenRuntime.handlePartyMediaChange(media: PartyMedia) {
     val season = media.season
     val episode = media.episode
     if (media.metaId == parentMetaId && isSeries && season != null && episode != null) {
-        val next = nextEpisodeInfo
-        if (next != null && next.hasAired && next.season == season && next.episode == episode) {
-            playNextEpisode()
-            return
-        }
         val video = playerMetaVideos.firstOrNull { it.season == season && it.episode == episode }
         if (video != null) {
-            episodeStreamsPanelState = EpisodeStreamsPanelState(showStreams = true, selectedEpisode = video)
-            showEpisodesPanel = true
-            showPartyPanel = false
+            playPartyEpisode(media, video)
             return
         }
     }
     showPartyChat = false
     showPartyPanel = true
     partyPanelToken += 1L
+}
+
+/** The group moved to another episode: follow with the host's source, without asking for one. */
+private fun PlayerScreenRuntime.playPartyEpisode(media: PartyMedia, video: MetaVideo) {
+    cancelNextEpisodeAutoPlay()
+    partyEpisodeJob?.cancel()
+    showPartyPanel = false
+    val downloaded = DownloadsRepository.findPlayableDownload(
+        parentMetaId = parentMetaId,
+        seasonNumber = video.season,
+        episodeNumber = video.episode,
+        videoId = video.id,
+    )
+    if (downloaded != null) {
+        switchToDownloadedEpisode(downloaded, video)
+        return
+    }
+    partyEpisodeJob = scope.launch {
+        PlayerStreamsRepository.loadEpisodeStreams(
+            type = contentType ?: parentMetaType,
+            videoId = video.id,
+            season = video.season,
+            episode = video.episode,
+        )
+        val started = TimeSource.Monotonic.markNow()
+        while (true) {
+            val party = PartyRepository.state.value.party
+            // Left the party, the group moved on, or this player is already there.
+            if (party == null || party.media.key != media.key || partyKey == media.key) return@launch
+            val state = PlayerStreamsRepository.episodeStreamsState.value
+            val choice = choosePartySource(
+                source = party.media.source,
+                groups = state.groups,
+                loading = state.isSearchingPartySource(),
+                elapsedMs = started.elapsedNow().inWholeMilliseconds,
+                shared = PartyRepository.sharedStream.value
+                    ?.takeIf { it.mediaKey == media.key && !party.isHost }
+                    ?.toStreamItem(),
+                rank = { SmartStreamSelector.rank(it, parentMetaId) },
+            )
+            when (choice) {
+                PartySourceChoice.Wait -> delay(PARTY_SOURCE_POLL_MS)
+                is PartySourceChoice.Pick -> {
+                    switchToEpisodeStream(choice.stream, video)
+                    return@launch
+                }
+                PartySourceChoice.Nothing -> {
+                    episodeStreamsPanelState = EpisodeStreamsPanelState(showStreams = true, selectedEpisode = video)
+                    showEpisodesPanel = true
+                    return@launch
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -326,6 +381,11 @@ internal fun PlayerScreenRuntime.BindPartyEffects() {
         onDispose { source?.setSystemControlHandler(null) }
     }
 
+    val inParty = partyState.party?.media?.key == key
+    LaunchedEffect(playerController, inParty) {
+        playerController?.setPreciseSeek(inParty)
+    }
+
     LaunchedEffect(sharing, sharedStream) {
         if (sharing) PartyRepository.shareStream(sharedStream)
     }
@@ -351,6 +411,14 @@ internal fun PlayerScreenRuntime.BindPartyEffects() {
             PartyMove.Silent -> switchPartyMedia()
             // Only once per player: whoever said no is not asked again on every episode.
             PartyMove.Ask -> if (previous != null) Unit else if (isDesktop) partySwitchPromptToken += 1L else partySwitchPrompt = true
+        }
+    }
+
+    // The host changed the source in the middle of a title: guests who join later start with the new one.
+    LaunchedEffect(partyId, key, activeStreamTitle, activeProviderAddonId) {
+        val party = PartyRepository.state.value.party ?: return@LaunchedEffect
+        if (party.isHost && party.media.key == key) {
+            PartyRepository.publishMedia(currentPartyMedia(), positionMs = playbackSnapshot.positionMs)
         }
     }
 
@@ -384,6 +452,7 @@ internal fun PlayerScreenRuntime.BindPartyEffects() {
         var publishedInitial = false
         var seekLeadMs = 0L
         var measureSeekLead = false
+        val seekBrake = PartySeekBrake()
         var wasBehind = false
         while (isActive) {
             delay(PARTY_TICK)
@@ -466,7 +535,10 @@ internal fun PlayerScreenRuntime.BindPartyEffects() {
                 lastSeq = identity
                 applyPartyPaused(playback.paused, force = forced)
                 val own = playback.memberId == party.memberId && !forced
-                if ((!own || playback.paused) && abs(snapshot.positionMs - expected) > PartySync.PAUSED_TOLERANCE_MS) {
+                val distance = abs(snapshot.positionMs - expected)
+                val held = seekBrake.blocks(distance, lastSeek?.elapsedNow()?.inWholeMilliseconds ?: Long.MAX_VALUE)
+                if ((!own || playback.paused) && !held && distance > PartySync.PAUSED_TOLERANCE_MS) {
+                    seekBrake.onSeek()
                     controller.seekTo(if (playback.paused) expected else expected + seekLeadMs)
                     measureSeekLead = !playback.paused
                 }
@@ -512,17 +584,22 @@ internal fun PlayerScreenRuntime.BindPartyEffects() {
             if (!settled || !due) continue
             lastCorrection = clock.markNow()
             val drift = snapshot.positionMs - expected
+            seekBrake.onSettled(abs(drift), playback.paused)
             if (measureSeekLead && !playback.paused) {
                 measureSeekLead = false
                 if (abs(drift) < MAX_SEEK_LEAD_MS) seekLeadMs = (seekLeadMs - drift).coerceIn(0L, MAX_SEEK_LEAD_MS)
             }
-            when (val correction = PartySync.correction(snapshot.positionMs, expected, playback, partyRateNudge != null)) {
+            val wanted = PartySync.correction(snapshot.positionMs, expected, playback, partyRateNudge != null)
+            val held = wanted is PartyCorrection.Seek &&
+                seekBrake.blocks(abs(drift), lastSeek?.elapsedNow()?.inWholeMilliseconds ?: Long.MAX_VALUE)
+            when (val correction = if (held) PartySync.withoutSeek(snapshot.positionMs, expected, playback) else wanted) {
                 is PartyCorrection.Seek -> {
                     partyLog.i { "Seeking $drift ms back into sync with ${seekLeadMs} ms lead" }
                     clearPartyNudge(playback)
                     val target = if (playback.paused) correction.positionMs else correction.positionMs + seekLeadMs
                     controller.seekTo(if (snapshot.durationMs > 0L) target.coerceAtMost(snapshot.durationMs) else target)
                     lastSeek = clock.markNow()
+                    seekBrake.onSeek()
                     measureSeekLead = !playback.paused
                 }
                 is PartyCorrection.Nudge -> {
