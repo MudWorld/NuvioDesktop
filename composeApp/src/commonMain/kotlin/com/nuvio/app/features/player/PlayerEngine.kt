@@ -14,6 +14,9 @@ interface PlayerEngineController {
         return true
     }
     fun seekBy(offsetMs: Long)
+
+    /** Watch party: land on the exact position instead of the nearest keyframe. */
+    fun setPreciseSeek(enabled: Boolean) {}
     fun retry()
     fun setPlaybackSpeed(speed: Float)
     fun setMuted(muted: Boolean) {}

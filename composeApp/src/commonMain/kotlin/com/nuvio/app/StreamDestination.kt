@@ -37,6 +37,7 @@ import com.nuvio.app.features.streams.StreamBehaviorHints
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamLaunchStore
 import com.nuvio.app.features.streams.StreamLinkCacheRepository
+import com.nuvio.app.features.streams.SmartStreamSelector
 import com.nuvio.app.features.streams.StreamsRepository
 import com.nuvio.app.features.streams.StreamsScreen
 import com.nuvio.app.features.streams.shouldShowAutoPlayLoading
@@ -46,12 +47,19 @@ import com.nuvio.app.features.streams.YouTubeStreamResolver
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import com.nuvio.app.navigation.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlin.time.TimeSource
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.getString
 import androidx.compose.runtime.CompositionLocalProvider
+import com.nuvio.app.features.party.PARTY_SOURCE_POLL_MS
 import com.nuvio.app.features.party.PartyRepository
+import com.nuvio.app.features.party.PartySourceChoice
+import com.nuvio.app.features.party.PartySync
+import com.nuvio.app.features.party.choosePartySource
+import com.nuvio.app.features.party.isSearchingPartySource
 import com.nuvio.app.features.party.matches
 import com.nuvio.app.features.party.partyMediaKey
 import com.nuvio.app.features.streams.LocalSharedStream
@@ -389,6 +397,9 @@ internal fun StreamDestination(
         }
     }
 
+    // Watch party: look for the host's source behind the loading screen. Coming back from the player shows the list.
+    var partyPickPending by rememberSaveable(route.launchId) { mutableStateOf(launch.followParty) }
+    var partyOpening by remember(route.launchId) { mutableStateOf(false) }
     val streamsUiState by StreamsRepository.uiState.collectAsStateWithLifecycle()
     val expectedStreamsRequestToken = StreamsRepository.requestToken(
         type = launch.type,
@@ -397,7 +408,7 @@ internal fun StreamDestination(
         episode = launch.episodeNumber,
         manualSelection = launch.manualSelection,
     )
-    val showLoadingScreen = autoPlayNavigationStarted || resolvingDebridStream || resolvingYouTubeStream || preparingServerStream || streamsUiState.shouldShowAutoPlayLoading(
+    val showLoadingScreen = partyPickPending || partyOpening || autoPlayNavigationStarted || resolvingDebridStream || resolvingYouTubeStream || preparingServerStream || streamsUiState.shouldShowAutoPlayLoading(
         expectedRequestToken = expectedStreamsRequestToken,
         settings = playerSettings,
         manualSelection = launch.manualSelection,
@@ -775,6 +786,54 @@ internal fun StreamDestination(
         partyStream
             ?.takeIf { !isHost && it.mediaKey == contentKey }
             ?.let { SharedStream(label = sharedLabel, stream = it.toStreamItem()) }
+    }
+
+    LaunchedEffect(partyPickPending, expectedStreamsRequestToken) {
+        if (!partyPickPending) return@LaunchedEffect
+        val started = TimeSource.Monotonic.markNow()
+        val seriesKey = launch.parentMetaId?.takeIf { launch.seasonNumber != null || launch.episodeNumber != null }
+        while (true) {
+            val media = PartyRepository.state.value.party?.media
+            if (media?.key != contentKey) break
+            val state = StreamsRepository.uiState.value.takeIf { it.requestToken == expectedStreamsRequestToken } ?: StreamsUiState()
+            val shared = PartyRepository.sharedStream.value
+                ?.takeIf { it.mediaKey == contentKey && PartyRepository.state.value.party?.isHost != true }
+                ?.toStreamItem()
+            val choice = choosePartySource(
+                source = media.source,
+                groups = state.groups,
+                loading = state.isSearchingPartySource(),
+                elapsedMs = started.elapsedNow().inWholeMilliseconds,
+                shared = shared,
+                rank = { SmartStreamSelector.rank(it, seriesKey) },
+            )
+            when (choice) {
+                PartySourceChoice.Wait -> delay(PARTY_SOURCE_POLL_MS)
+                PartySourceChoice.Nothing -> break
+                is PartySourceChoice.Pick -> {
+                    partyOpening = true
+                    val positionMs = PartyRepository.playback.value
+                        ?.takeIf { it.mediaKey == null || it.mediaKey == contentKey }
+                        ?.let { PartySync.expectedPositionMs(it, PartyRepository.nowMs()) }
+                    openSelectedStream(
+                        stream = choice.stream,
+                        resolvedResumePositionMs = positionMs ?: launch.resumePositionMs,
+                        resolvedResumeProgressFraction = null,
+                        forceExternal = false,
+                        forceInternal = false,
+                        saveForReuse = choice.stream != shared,
+                    )
+                    break
+                }
+            }
+        }
+        partyPickPending = false
+    }
+    LaunchedEffect(partyOpening) {
+        // Hides the list while the player opens; if it does not open, the list comes back.
+        if (!partyOpening) return@LaunchedEffect
+        delay(1_500L)
+        partyOpening = false
     }
 
     Box(modifier = Modifier.fillMaxSize()) {

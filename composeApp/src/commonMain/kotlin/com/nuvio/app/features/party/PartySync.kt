@@ -58,12 +58,18 @@ internal object PartySync {
         val threshold = if (nudging) NUDGE_STOP_MS else NUDGE_START_MS
         return when {
             distance > SEEK_THRESHOLD_MS -> PartyCorrection.Seek(expectedPositionMs)
-            distance > threshold -> {
-                val factor = if (drift > 0L) 1f - NUDGE_FACTOR else 1f + NUDGE_FACTOR
-                PartyCorrection.Nudge(playback.rate * factor)
-            }
+            distance > threshold -> nudge(drift, playback)
             else -> PartyCorrection.InSync
         }
+    }
+
+    /** What to do instead of a seek while [PartySeekBrake] holds it back. */
+    fun withoutSeek(localPositionMs: Long, expectedPositionMs: Long, playback: PartyPlayback): PartyCorrection =
+        if (playback.paused) PartyCorrection.InSync else nudge(localPositionMs - expectedPositionMs, playback)
+
+    private fun nudge(drift: Long, playback: PartyPlayback): PartyCorrection.Nudge {
+        val factor = if (drift > 0L) 1f - NUDGE_FACTOR else 1f + NUDGE_FACTOR
+        return PartyCorrection.Nudge(playback.rate * factor)
     }
 
     /** A host who is alone takes the party along silently; with guests the host is asked first. */
