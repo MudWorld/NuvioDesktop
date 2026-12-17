@@ -19,6 +19,8 @@ data class StreamLaunch(
     val resumeProgressFraction: Float? = null,
     val manualSelection: Boolean = false,
     val startFromBeginning: Boolean = false,
+    /** Opened from a watch party: start the host's source without asking. */
+    val followParty: Boolean = false,
 )
 
 object StreamLaunchStore {

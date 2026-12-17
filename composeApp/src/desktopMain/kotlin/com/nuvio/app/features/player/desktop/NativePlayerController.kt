@@ -963,19 +963,42 @@ internal class NativePlayerController(
 
     override fun seekTo(positionMs: Long) {
         log.d { "seekTo positionMs=$positionMs handle=$handle" }
-        handle.takeIf { it != 0L }?.let { nativeSeekTo(it, positionMs) }
+        handle.takeIf { it != 0L }?.let {
+            applyPreciseSeek(it)
+            nativeSeekTo(it, positionMs)
+        }
+    }
+
+    private var preciseSeek = false
+    private var preciseSeekApplied: Pair<Long, Boolean>? = null
+
+    override fun setPreciseSeek(enabled: Boolean) {
+        preciseSeek = enabled
+    }
+
+    private fun applyPreciseSeek(current: Long) {
+        val wanted = current to preciseSeek
+        if (preciseSeekApplied == wanted || (preciseSeekApplied == null && !preciseSeek)) return
+        preciseSeekApplied = wanted
+        // Only the Windows bridge seeks to keyframes and knows this switch.
+        runCatching { NativePlayerBridge.setPreciseSeek(current, preciseSeek) }
+            .onFailure { if (it !is UnsatisfiedLinkError) throw it }
     }
 
     override fun trySeekTo(positionMs: Long): Boolean {
         val current = handle.takeIf { it != 0L } ?: return false
         log.d { "trySeekTo positionMs=$positionMs handle=$current" }
+        applyPreciseSeek(current)
         nativeSeekTo(current, positionMs)
         return true
     }
 
     override fun seekBy(offsetMs: Long) {
         log.d { "seekBy offsetMs=$offsetMs handle=$handle" }
-        handle.takeIf { it != 0L }?.let { NativePlayerBridge.seekBy(it, offsetMs) }
+        handle.takeIf { it != 0L }?.let {
+            applyPreciseSeek(it)
+            NativePlayerBridge.seekBy(it, offsetMs)
+        }
     }
 
     fun setGlslShaders(shaderList: String) {

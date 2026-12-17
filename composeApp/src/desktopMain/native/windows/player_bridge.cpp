@@ -1503,11 +1503,17 @@ public:
         return flagProperty("pause", true);
     }
 
+    // WatchParty: in a watch party seeks must land on the exact position. A keyframe seek can end
+    // many seconds too early, and the party sync would then seek again and again.
+    void setPreciseSeek(bool enabled) {
+        preciseSeek = enabled;
+    }
+
     void seekToMilliseconds(long long positionMs) {
         std::lock_guard<std::mutex> lock(mpvMutex);
         if (!mpv) return;
         std::string seconds = std::to_string((double)positionMs / 1000.0);
-        const char *command[] = {"seek", seconds.c_str(), "absolute+keyframes", nullptr};
+        const char *command[] = {"seek", seconds.c_str(), preciseSeek ? "absolute+exact" : "absolute+keyframes", nullptr};
         mpvApi().command(mpv, command);
     }
 
@@ -1515,7 +1521,7 @@ public:
         std::lock_guard<std::mutex> lock(mpvMutex);
         if (!mpv) return;
         std::string seconds = std::to_string((double)offsetMs / 1000.0);
-        const char *command[] = {"seek", seconds.c_str(), "relative+keyframes", nullptr};
+        const char *command[] = {"seek", seconds.c_str(), preciseSeek ? "relative+exact" : "relative+keyframes", nullptr};
         mpvApi().command(mpv, command);
     }
 
@@ -1785,6 +1791,7 @@ private:
     std::thread eventThread;
     std::atomic_bool stopping = false;
     std::atomic_bool shuttingDown = false;
+    std::atomic_bool preciseSeek = false;
     std::atomic_bool hwdecLogged = false;  // one-shot log for hwdec-current
 
     bool hasAppliedSubtitleStyle = false;
@@ -3204,6 +3211,12 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_seekTo(JNIEnv *, jobject, jlong handle, jlong positionMs) {
     auto player = playerFromHandle(handle);
     if (player) player->seekToMilliseconds(positionMs);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setPreciseSeek(JNIEnv *, jobject, jlong handle, jboolean enabled) {
+    auto player = playerFromHandle(handle);
+    if (player) player->setPreciseSeek(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL
