@@ -86,6 +86,7 @@ internal fun FriendPage(
             PanelIcon(closeIcon, stringResource(Res.string.friends_close), onClose)
         }
         friend.activity?.let { ActivityCard(friend, it, now, onOpenMedia) }
+        friend.lastWatched?.takeIf { friend.activity == null }?.let { LastWatchedCard(it, now, onOpenMedia) }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -123,6 +124,27 @@ private fun PageTab(text: String, selected: Boolean, modifier: Modifier = Modifi
             style = MaterialTheme.typography.labelLarge,
             color = if (selected) tokens.colors.textPrimary else tokens.colors.textMuted,
         )
+    }
+}
+
+@Composable
+private fun LastWatchedCard(last: FriendLastWatched, now: Long, onOpenMedia: (FriendMedia) -> Unit) {
+    val tokens = MaterialTheme.nuvio
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(tokens.colors.surfaceCard)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = stringResource(Res.string.friends_last_watched_title),
+            style = MaterialTheme.typography.labelSmall,
+            color = tokens.colors.textMuted,
+        )
+        MediaRow(media = last.media.copy(title = last.media.label()), detail = momentText(last.at, now), onClick = { onOpenMedia(last.media) })
     }
 }
 
@@ -319,14 +341,7 @@ private fun MessageItem(
 @Composable
 private fun messageTime(sentAt: Long, now: Long): String {
     val clock = formatLocalTime(sentAt)
-    if (now - sentAt < 12 * 3_600_000L) return clock
-    val (amount, unit) = lastSeen(now - sentAt)
-    return if (unit == LastSeenUnit.Days) {
-        val day = if (amount == 1) stringResource(Res.string.friends_yesterday) else stringResource(Res.string.friends_days_ago, amount)
-        "$day, $clock"
-    } else {
-        clock
-    }
+    return if (dayOf(sentAt, now) == FriendDay.Today) clock else momentText(sentAt, now)
 }
 
 @Composable

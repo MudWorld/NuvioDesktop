@@ -81,6 +81,13 @@ data class FriendActivity(
     }
 }
 
+/** The title a friend watched last, and when. */
+@Serializable
+data class FriendLastWatched(
+    val media: FriendMedia = FriendMedia(),
+    val at: Long = 0L,
+)
+
 @Serializable
 enum class FriendStatus {
     @SerialName("watching") Watching,
@@ -98,6 +105,7 @@ data class Friend(
     val status: FriendStatus = FriendStatus.Offline,
     val activity: FriendActivity? = null,
     @SerialName("last_seen_ms") val lastSeenMs: Long? = null,
+    @SerialName("last_watched") val lastWatched: FriendLastWatched? = null,
     /** Names of the others in the watch party, empty when alone in it, null without one. */
     val party: List<String>? = null,
     /** The device can answer "may I watch along?". */
@@ -116,6 +124,7 @@ internal data class FriendStatusEvent(
     @SerialName("last_seen_ms") val lastSeenMs: Long? = null,
     val party: List<String>? = null,
     @SerialName("can_ask") val canAsk: Boolean = false,
+    @SerialName("last_watched") val lastWatched: FriendLastWatched? = null,
     @SerialName("server_time_ms") val serverTimeMs: Long? = null,
 )
 

@@ -19,12 +19,6 @@
     <string name="friends_watching_now">Watching now</string>
     <string name="friends_paused">Paused</string>
     <string name="friends_status_paused">%1$s (paused)</string>
-    <string name="friends_seen_minutes">Last seen %1$d min ago</string>
-    <string name="friends_seen_hours">Last seen %1$d h ago</string>
-    <string name="friends_seen_yesterday">Last seen yesterday</string>
-    <string name="friends_seen_days">Last seen %1$d days ago</string>
-    <string name="friends_yesterday">Yesterday</string>
-    <string name="friends_days_ago">%1$d days ago</string>
     <string name="friends_watch_along">Watch along</string>
     <string name="friends_invite_party">Invite</string>
     <string name="friends_party_with">With %1$s</string>
@@ -105,4 +99,14 @@
     <string name="friends_error_cannot_answer">Watching along is not possible on that device yet</string>
     <string name="friends_error_no_party">No watch party is running</string>
     <string name="friends_error_network">No connection to the server</string>
+    <string name="friends_seen_today">Last seen today at %1$s</string>
+    <string name="friends_seen_yesterday">Last seen yesterday at %1$s</string>
+    <string name="friends_seen_date">Last seen %1$s at %2$s</string>
+    <string name="friends_at_today">Today at %1$s</string>
+    <string name="friends_at_yesterday">Yesterday at %1$s</string>
+    <string name="friends_at_date">%1$s at %2$s</string>
+    <string name="friends_date">%2$s/%1$s</string>
+    <string name="friends_date_year">%2$s/%1$s/%3$s</string>
+    <string name="friends_last_watched">Last watched: %1$s</string>
+    <string name="friends_last_watched_title">Last watched</string>
 </resources>

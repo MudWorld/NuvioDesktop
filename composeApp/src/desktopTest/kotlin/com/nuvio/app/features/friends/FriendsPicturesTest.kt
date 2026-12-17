@@ -34,9 +34,12 @@ class FriendsPicturesTest {
                 activity = FriendActivity(dune, 2_400_000, 9_300_000, false, now), party = listOf("Alex")),
             Friend("alex", "alex", "Alex", avatarColor = "#1E88E5", status = FriendStatus.Watching,
                 activity = FriendActivity(conan, 600_000, 1_440_000, true, now)),
-            Friend("vin", "vincent", "vincent", avatarColor = "#43A047", status = FriendStatus.Online, unread = 2),
-            Friend("may", "maylien", "Maylien", avatarColor = "#F4511E", status = FriendStatus.Offline, lastSeenMs = now - 7_200_000),
-            Friend("mar", "markus", "markus", avatarColor = "#546E7A", status = FriendStatus.Offline, lastSeenMs = now - 3 * 86_400_000L),
+            Friend("vin", "vincent", "vincent", avatarColor = "#43A047", status = FriendStatus.Online, unread = 2,
+                lastWatched = FriendLastWatched(conan, now - 86_400_000)),
+            Friend("may", "maylien", "Maylien", avatarColor = "#F4511E", status = FriendStatus.Offline, lastSeenMs = now - 60_000,
+                lastWatched = FriendLastWatched(dune, now - 60_000)),
+            Friend("mar", "markus", "markus", avatarColor = "#546E7A", status = FriendStatus.Offline, lastSeenMs = now - 3 * 86_400_000L,
+                lastWatched = FriendLastWatched(dune, now - 3 * 86_400_000L)),
         ),
         incoming = listOf(FriendPerson("x", "lena", "Lena", avatarColor = "#D81B60")),
         invites = listOf(FriendInvite("i", "ask", FriendPerson("vin", "vincent", "vincent", avatarColor = "#43A047"), dune)),
@@ -88,6 +91,8 @@ class FriendsPicturesTest {
         picture("3-chat", 320, 820) { Panel() }
         FriendsPanelController.page.value = FriendsPage.Person("tom", together = true)
         picture("4-gemeinsam", 320, 820) { Panel() }
+        FriendsPanelController.page.value = FriendsPage.Person("mar")
+        picture("7-offline", 320, 520) { Panel() }
         FriendsPanelController.page.value = FriendsPage.Settings
         picture("5-einstellungen", 320, 960) { Panel() }
         val tom = state.friends.first().person

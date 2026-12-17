@@ -19,12 +19,6 @@
     <string name="friends_watching_now">Schaut gerade</string>
     <string name="friends_paused">Pausiert</string>
     <string name="friends_status_paused">%1$s (pausiert)</string>
-    <string name="friends_seen_minutes">Zuletzt vor %1$d Min.</string>
-    <string name="friends_seen_hours">Zuletzt vor %1$d Std.</string>
-    <string name="friends_seen_yesterday">Zuletzt gestern</string>
-    <string name="friends_seen_days">Zuletzt vor %1$d Tagen</string>
-    <string name="friends_yesterday">Gestern</string>
-    <string name="friends_days_ago">Vor %1$d Tagen</string>
     <string name="friends_watch_along">Mitgucken</string>
     <string name="friends_invite_party">Einladen</string>
     <string name="friends_party_with">Mit %1$s</string>
@@ -105,4 +99,14 @@
     <string name="friends_error_cannot_answer">Auf diesem Gerät geht Mitgucken noch nicht</string>
     <string name="friends_error_no_party">Es läuft keine Watch Party</string>
     <string name="friends_error_network">Keine Verbindung zum Server</string>
+    <string name="friends_seen_today">Zuletzt heute um %1$s</string>
+    <string name="friends_seen_yesterday">Zuletzt gestern um %1$s</string>
+    <string name="friends_seen_date">Zuletzt am %1$s um %2$s</string>
+    <string name="friends_at_today">Heute um %1$s</string>
+    <string name="friends_at_yesterday">Gestern um %1$s</string>
+    <string name="friends_at_date">%1$s um %2$s</string>
+    <string name="friends_date">%1$s.%2$s.</string>
+    <string name="friends_date_year">%1$s.%2$s.%3$s</string>
+    <string name="friends_last_watched">Zuletzt geguckt: %1$s</string>
+    <string name="friends_last_watched_title">Zuletzt geguckt</string>
 </resources>

@@ -604,6 +604,7 @@ object FriendsRepository {
             status = event.status,
             activity = event.activity,
             lastSeenMs = event.lastSeenMs,
+            lastWatched = event.lastWatched,
             party = event.party,
             canAsk = event.canAsk,
         )

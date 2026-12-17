@@ -60,7 +60,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.nuvio.app.core.format.formatLocalTime
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsClock
 import com.nuvio.app.features.party.PartyAvatar
 import com.nuvio.app.features.party.PartyMember
 import com.nuvio.app.features.party.UnreadBadge
@@ -243,6 +245,15 @@ private fun FriendRow(friend: Friend, now: Long) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                friend.lastWatched?.takeIf { activity == null }?.let {
+                    Text(
+                        text = stringResource(Res.string.friends_last_watched, it.media.label()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             if (friend.unread > 0) {
                 UnreadBadge(count = friend.unread)
@@ -778,24 +789,45 @@ internal fun friendStatusText(friend: Friend, now: Long): String {
     }
     if (friend.isOnline) return stringResource(Res.string.friends_group_online)
     val seen = friend.lastSeenMs ?: return stringResource(Res.string.friends_group_offline)
-    val (amount, unit) = lastSeen(now - seen)
-    return when (unit) {
-        LastSeenUnit.Minutes -> stringResource(Res.string.friends_seen_minutes, amount)
-        LastSeenUnit.Hours -> stringResource(Res.string.friends_seen_hours, amount)
-        LastSeenUnit.Days ->
-            if (amount == 1) stringResource(Res.string.friends_seen_yesterday) else stringResource(Res.string.friends_seen_days, amount)
+    val clock = formatLocalTime(seen)
+    return when (dayOf(seen, now)) {
+        FriendDay.Today -> stringResource(Res.string.friends_seen_today, clock)
+        FriendDay.Yesterday -> stringResource(Res.string.friends_seen_yesterday, clock)
+        FriendDay.Earlier -> stringResource(Res.string.friends_seen_date, shortDate(seen, now), clock)
     }
 }
 
-internal enum class LastSeenUnit { Minutes, Hours, Days }
-
-internal fun lastSeen(elapsedMs: Long): Pair<Int, LastSeenUnit> {
-    val minutes = (elapsedMs / 60_000L).coerceAtLeast(1L)
-    return when {
-        minutes < 60 -> minutes.toInt() to LastSeenUnit.Minutes
-        minutes < 24 * 60 -> (minutes / 60).toInt() to LastSeenUnit.Hours
-        else -> (minutes / (24 * 60)).toInt() to LastSeenUnit.Days
+/** "Today at 18:30", "Yesterday at 18:30" or "12.12. at 18:30". */
+@Composable
+internal fun momentText(at: Long, now: Long): String {
+    val clock = formatLocalTime(at)
+    return when (dayOf(at, now)) {
+        FriendDay.Today -> stringResource(Res.string.friends_at_today, clock)
+        FriendDay.Yesterday -> stringResource(Res.string.friends_at_yesterday, clock)
+        FriendDay.Earlier -> stringResource(Res.string.friends_at_date, shortDate(at, now), clock)
     }
+}
+
+/** Day and month, with the year only when it is not the current one. */
+@Composable
+internal fun shortDate(at: Long, now: Long): String {
+    val (year, month, day) = isoDate(at).split("-")
+    return if (year == isoDate(now).substringBefore("-")) {
+        stringResource(Res.string.friends_date, day, month)
+    } else {
+        stringResource(Res.string.friends_date_year, day, month, year)
+    }
+}
+
+private fun isoDate(at: Long): String = EpisodeReleaseNotificationsClock.isoDateFromEpochMs(at)
+
+internal enum class FriendDay { Today, Yesterday, Earlier }
+
+/** By the calendar, not by hours: 23:50 is "yesterday" ten minutes later. */
+internal fun dayOf(at: Long, now: Long): FriendDay = when (isoDate(at)) {
+    isoDate(now) -> FriendDay.Today
+    isoDate(now - 24 * 3_600_000L) -> FriendDay.Yesterday
+    else -> if (at > now) FriendDay.Today else FriendDay.Earlier
 }
 
 internal val FriendsError.messageRes: StringResource
