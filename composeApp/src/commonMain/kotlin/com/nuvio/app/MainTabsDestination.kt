@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.max
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.LocalNuvioBottomNavigationOverlayPadding
@@ -137,6 +138,7 @@ internal fun MainTabsDestination(
         )
 
         val isSidebarAlwaysExpanded = useDesktopSidebar && navBarStyleSetting == NavBarStyle.EXPANDED
+        val friendsBarInset = com.nuvio.app.features.friends.rememberFriendsBarInset(screenWidth)
         val contentStartPadding = if (useDesktopSidebar) {
             if (isSidebarAlwaysExpanded) DesktopSidebarExpandedWidth else DesktopSidebarCollapsedWidth
         } else {
@@ -265,9 +267,14 @@ internal fun MainTabsDestination(
                             .then(if (requiresNavBarHaze) Modifier.hazeSource(state = navBarHazeState) else Modifier)
                             .then(if (shouldAttachNestedScroll) Modifier.nestedScroll(navBarScrollState.nestedScrollConnection) else Modifier)
                             .padding(innerPadding)
-                            .padding(start = contentStartPadding),
+                            .padding(start = contentStartPadding, end = friendsBarInset),
                     )
                 }
+
+                com.nuvio.app.features.friends.FriendsBar(
+                    onOpenMedia = { media -> tabActions.onPosterClick?.invoke(media.toPreview()) },
+                    modifier = Modifier.align(Alignment.CenterEnd).zIndex(3f),
+                )
 
                 if (useDesktopSidebar) {
                     DesktopHoverSidebar(

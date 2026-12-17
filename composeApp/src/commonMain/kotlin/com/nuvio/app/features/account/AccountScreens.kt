@@ -343,6 +343,7 @@ fun AccountSettingsPanel() {
         }
         if (session != null) {
             TvLoginApprovalCard()
+            com.nuvio.app.features.friends.FriendsSettingsCard()
             DiagnosticsCard()
             NuvioPrimaryButton(
                 text = stringResource(Res.string.account_sign_out),

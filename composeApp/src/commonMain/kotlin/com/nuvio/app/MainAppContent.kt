@@ -9,6 +9,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -25,6 +28,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.MaterialTheme
@@ -136,7 +141,10 @@ import com.nuvio.app.features.membership.MemberAccessRepository
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.party.PartyMedia
+import com.nuvio.app.features.friends.toFriendMedia
+import com.nuvio.app.features.party.PartyError
 import com.nuvio.app.features.party.PartyRepository
+import com.nuvio.app.features.party.messageRes
 import com.nuvio.app.features.party.PartyScreen
 import com.nuvio.app.features.party.PartySync
 import com.nuvio.app.features.party.message
@@ -1188,6 +1196,21 @@ internal fun MainAppContent(
             }
         }
 
+        // WatchParty friends: join the watch party of a friend, after an invitation or a "yes" to my question.
+        LaunchedEffect(Unit) {
+            if (!ownsAppRuntime) return@LaunchedEffect
+            com.nuvio.app.features.friends.FriendsRepository.start()
+            com.nuvio.app.features.friends.FriendsRepository.joins.collect { invite ->
+                val error = invite.code?.let { PartyRepository.join(it) }
+                val party = PartyRepository.state.value.party
+                if (error == null && party != null) {
+                    openPartyMedia(party.media)
+                } else {
+                    NuvioToastController.show(getString((error ?: PartyError.NotFound).messageRes))
+                }
+            }
+        }
+
         val onPlay: ContentPlayAction =
             { type, videoId, parentMetaId, parentMetaType, title, logo, poster, background, seasonNumber, episodeNumber, episodeTitle, episodeThumbnail, pauseDescription, resumePositionMs ->
                 launchPlaybackWithDownloadPreference(
@@ -1906,7 +1929,7 @@ internal fun MainAppContent(
                             },
                         isWatched = isWatched,
                         anchor = selectedPosterAnchor,
-                        actions = listOf(
+                        actions = friendPosterActions(preview) + listOf(
                             PosterZoomOverlayAction(
                                 icon = if (isSaved) Icons.Default.DeleteOutline else Icons.Default.Add,
                                 label = if (isSaved) {
@@ -2267,13 +2290,41 @@ internal fun MainAppContent(
                 // on the tabs only Home has a free top right corner (Library, Search, Settings have buttons there)
                 (currentRoute !is TabsRoute || selectedTab == AppScreenTab.Home)
             ) {
-                com.nuvio.app.features.downloads.DownloadsQueueButton(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
-                        .padding(top = 6.dp, end = 14.dp)
-                        .zIndex(14f),
-                )
+                BoxWithConstraints(modifier = Modifier.align(Alignment.TopEnd).zIndex(14f)) {
+                    val barInset = if (currentRoute is TabsRoute) {
+                        com.nuvio.app.features.friends.rememberFriendsBarInset(maxWidth)
+                    } else {
+                        0.dp
+                    }
+                    com.nuvio.app.features.downloads.DownloadsQueueButton(
+                        modifier = Modifier
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
+                            .padding(top = 6.dp, end = 14.dp + barInset),
+                    )
+                }
+            }
+
+            // WatchParty friends: the small window and notification cards. The player shows its own messages.
+            if (ownsAppRuntime && rootContentReady && currentRoute !is PlayerRoute && currentRoute !is StreamRoute) {
+                val barVisible = currentRoute is TabsRoute && com.nuvio.app.features.friends.rememberFriendsBarShown()
+                BoxWithConstraints(
+                    modifier = Modifier.align(Alignment.BottomEnd).zIndex(16f),
+                    contentAlignment = Alignment.BottomEnd,
+                ) {
+                    val barInset = if (barVisible) com.nuvio.app.features.friends.rememberFriendsBarInset(maxWidth) else 0.dp
+                    Column(
+                        modifier = Modifier.padding(end = 16.dp + barInset, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        com.nuvio.app.features.friends.FriendsNotices(barVisible = barVisible)
+                        com.nuvio.app.features.friends.FriendsWindow(
+                            barVisible = barVisible,
+                            onOpenMedia = { media -> navController.openPreview(media.toPreview()) },
+                        )
+                    }
+                }
+                com.nuvio.app.features.friends.FriendsShareDialog()
             }
 
             NuvioToastHost(
@@ -2284,6 +2335,30 @@ internal fun MainAppContent(
 
             }
         }
+}
+
+/** WatchParty: "send to friends", and hiding a recommendation that came from a friend. */
+@Composable
+private fun friendPosterActions(preview: com.nuvio.app.features.home.MetaPreview): List<PosterZoomOverlayAction> {
+    val available by com.nuvio.app.features.friends.FriendsRepository.available.collectAsStateWithLifecycle()
+    if (!available) return emptyList()
+    val home by com.nuvio.app.features.friends.FriendsRepository.home.collectAsStateWithLifecycle()
+    val share = PosterZoomOverlayAction(
+        icon = Icons.Default.GroupAdd,
+        label = stringResource(Res.string.friends_share_title),
+        onSelected = {
+            com.nuvio.app.features.friends.FriendsPanelController.shareMedia.value = preview.toFriendMedia()
+        },
+    )
+    if (home.recommended.none { it.media.metaId == preview.id }) return listOf(share)
+    return listOf(
+        share,
+        PosterZoomOverlayAction(
+            icon = Icons.Default.VisibilityOff,
+            label = stringResource(Res.string.friends_hide_recommendation),
+            onSelected = { com.nuvio.app.features.friends.FriendsRepository.dismissRecommendation(preview.id) },
+        ),
+    )
 }
 
 private fun AppRoute?.drawsUnderVerticalBar(selectedTab: AppScreenTab): Boolean =

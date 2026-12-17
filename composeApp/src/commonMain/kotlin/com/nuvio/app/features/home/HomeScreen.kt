@@ -942,6 +942,7 @@ fun HomeScreen(
         homeCatalogLoading = homeUiState.isLoading,
     )
 
+    val friendsHome by com.nuvio.app.features.friends.FriendsRepository.home.collectAsStateWithLifecycle()
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val homeSectionPadding = homeSectionHorizontalPaddingForWidth(maxWidth.value)
         val posterCardStyle = rememberPosterCardStyleUiState()
@@ -1194,6 +1195,21 @@ fun HomeScreen(
                         onItemLongPress = onContinueWatchingLongPress,
                         disintegrationRequest = continueWatchingDisintegrationRequest,
                     )
+
+                    // WatchParty: recommendations and watch lists of friends
+                    listOf(true, false).forEach { recommended ->
+                        if ((if (recommended) friendsHome.recommended else friendsHome.watchlists).isEmpty()) return@forEach
+                        item(key = "home_friends_$recommended", contentType = "catalog") {
+                            com.nuvio.app.features.friends.FriendsHomeRow(
+                                recommended = recommended,
+                                sectionPadding = homeSectionPadding,
+                                watchedKeys = watchedUiState.watchedKeys,
+                                fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                                onPosterClick = onPosterClick,
+                                onPosterLongClick = onPosterLongClick,
+                            )
+                        }
+                    }
 
                     keyedEnabledHomeItems.forEach { keyedSettingsItem ->
                         val settingsItem = keyedSettingsItem.value

@@ -140,6 +140,30 @@
     if (endsAt.textContent !== text) endsAt.textContent = text;
   };
 
+  // --- question of a friend ("may I watch along?") ------------------------------------------
+  const friendCard = document.createElement("div");
+  friendCard.className = "wp-friend-card";
+  friendCard.hidden = true;
+  friendCard.setAttribute("role", "alertdialog");
+  friendCard.innerHTML = '<p></p><div><button type="button" class="wp-friend-accept"></button><button type="button"></button></div>';
+  document.body.appendChild(friendCard);
+  const [friendAccept, friendDecline] = friendCard.querySelectorAll("button");
+  const renderFriendPrompt = () => {
+    const id = String(state.wpFriendPromptId || "");
+    const visible = Boolean(id) && !state.isInPip;
+    friendCard.hidden = !visible;
+    if (!visible) return;
+    friendCard.querySelector("p").textContent = state.wpFriendPromptText || "";
+    friendAccept.textContent = state.wpFriendPromptAccept || "";
+    friendDecline.textContent = state.wpFriendPromptDecline || "";
+  };
+  const answerFriend = type => stop(() => {
+    friendCard.hidden = true;
+    send(type, 0);
+  });
+  friendAccept.addEventListener("click", answerFriend("friendAccept"));
+  friendDecline.addEventListener("click", answerFriend("friendDecline"));
+
   const renderExtras = () => {
     const sleepValue = Number(state.wpSleepTimerValue || 0);
     const labels = String(state.wpSleepTimerOptionLabels || "").split("|");
@@ -153,6 +177,7 @@
     subs2Button.classList.toggle("wp-active", secondarySubtitleIndex >= 0);
     subs2Button.hidden = subtitleTracks.length < 2;
     renderEndsAt();
+    renderFriendPrompt();
   };
 
   const originalPlayerControls = window.playerControls;
