@@ -49,6 +49,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -59,6 +60,7 @@ import kotlinx.serialization.json.put
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
+import kotlin.io.encoding.Base64
 
 @Serializable
 private data class StoredProfilePayload(
@@ -257,6 +259,52 @@ object ProfileRepository {
         )
 
         pushProfiles(allPayloads)
+    }
+
+    @Serializable
+    private data class ProfileAvatarUploadResponse(
+        val ok: Boolean = false,
+        @SerialName("avatar_url") val avatarUrl: String? = null,
+    )
+
+    suspend fun uploadCustomAvatar(
+        profileIndex: Int,
+        jpegBytes: ByteArray,
+    ): String? {
+        if (AuthRepository.state.value.isAnonymous) return null
+        if (jpegBytes.isEmpty() || jpegBytes.size > 512 * 1024) return null
+        return try {
+            val params = buildJsonObject {
+                put("p_image_base64", Base64.encode(jpegBytes))
+                put("p_profile_index", profileIndex)
+            }
+            val result = SupabaseProvider.client.postgrest.rpc("profile_avatar_upload", params)
+            val uploadedUrl = result.decodeSingle<ProfileAvatarUploadResponse>()
+                .avatarUrl
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: return null
+            if (_state.value.profiles.any { it.profileIndex == profileIndex }) {
+                val updatedProfiles = _state.value.profiles.map { profile ->
+                    if (profile.profileIndex == profileIndex) {
+                        profile.copy(avatarUrl = uploadedUrl, avatarId = null)
+                    } else {
+                        profile
+                    }
+                }
+                _state.value = _state.value.copy(
+                    profiles = updatedProfiles,
+                    activeProfile = updatedProfiles.find { it.profileIndex == activeProfileIndex }
+                        ?: _state.value.activeProfile,
+                )
+                persist()
+            }
+            uploadedUrl
+        } catch (e: Throwable) {
+            if (AuthRepository.signOutIfSessionInvalid(e, "Profile avatar upload")) return null
+            log.e(e) { "Failed to upload custom avatar for profile $profileIndex" }
+            null
+        }
     }
 
     suspend fun updateProfile(

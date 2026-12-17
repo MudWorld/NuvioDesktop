@@ -179,6 +179,17 @@ object FriendsRepository {
         }
     }
 
+    fun refresh() {
+        if (!available.value) return
+        scope.launch { refreshState() }
+    }
+
+    fun refreshAvatar(avatarUrl: String?) {
+        if (!available.value) return
+        val shareable = avatarUrl?.takeIf { it.startsWith("https://") && it.length <= 512 }
+        scope.launch { refreshState(avatarUrl = shareable, withAvatar = true) }
+    }
+
     fun serverNowMs(): Long = DownloadsClock.nowEpochMs() + clockOffsetMs
 
     // ---- list, requests ---------------------------------------------------------------
@@ -188,7 +199,7 @@ object FriendsRepository {
         if (name.isEmpty()) return FriendsActionResult.Failed(FriendsError.NotFound)
         val result = call { FriendsApi.request(name) } ?: return FriendsActionResult.Failed(FriendsError.Network)
         friendsErrorOf(result.error)?.let { return FriendsActionResult.Failed(it) }
-        withContext(dispatcher) { refresh() }
+        withContext(dispatcher) { refreshState() }
         return if (result.friends) FriendsActionResult.NowFriends else FriendsActionResult.Done
     }
 
@@ -197,7 +208,7 @@ object FriendsRepository {
             _state.update { state -> state.copy(incoming = state.incoming.filter { it.userId != userId }) }
             dismissNotice("request-$userId")
             call { FriendsApi.respond(userId, accept) }
-            refresh()
+            refreshState()
             if (accept) refreshHome()
         }
     }
@@ -207,7 +218,7 @@ object FriendsRepository {
         scope.launch {
             call { FriendsApi.remove(userId) }
             forget(userId)
-            refresh()
+            refreshState()
             refreshHome()
         }
     }
@@ -216,7 +227,7 @@ object FriendsRepository {
         scope.launch {
             _state.update { it.copy(me = it.me.copy(visibility = visibility)) }
             call { FriendsApi.settings(visibility, null) }
-            refresh()
+            refreshState()
         }
     }
 
@@ -224,7 +235,7 @@ object FriendsRepository {
         scope.launch {
             _state.update { it.copy(me = it.me.copy(shareLibrary = share)) }
             call { FriendsApi.settings(null, share) }
-            refresh()
+            refreshState()
         }
     }
 
@@ -472,13 +483,13 @@ object FriendsRepository {
         val avatar = call {
             ProfileRepository.state.value.activeProfile?.let { AvatarRepository.shareableImageUrl(it) }
         }?.takeIf { it.startsWith("https://") && it.length <= 512 }
-        refresh(avatar)
+        refreshState(avatar)
         call { open(userId) }
         refreshHome()
         var round = 0
         while (true) {
             delay(POLL_MS)
-            refresh()
+            refreshState()
             round += 1
             if (round % HOME_EVERY_POLLS == 0) refreshHome()
         }
@@ -500,7 +511,7 @@ object FriendsRepository {
         } + scope.launch(start = CoroutineStart.UNDISPATCHED) {
             created.status.collect { status ->
                 // Something may have been missed before the connection stood.
-                if (status == RealtimeChannel.Status.SUBSCRIBED) refresh()
+                if (status == RealtimeChannel.Status.SUBSCRIBED) refreshState()
             }
         }
         yield()
@@ -524,8 +535,8 @@ object FriendsRepository {
         call { SupabaseProvider.client.realtime.removeChannel(current) }
     }
 
-    private suspend fun refresh(avatarUrl: String? = null) {
-        val snapshot = call { FriendsApi.state(avatarUrl, withAvatar = avatarUrl != null) } ?: return
+    private suspend fun refreshState(avatarUrl: String? = null, withAvatar: Boolean = avatarUrl != null) {
+        val snapshot = call { FriendsApi.state(avatarUrl, withAvatar = withAvatar) } ?: return
         snapshot.serverTimeMs?.let { clockOffsetMs = it - DownloadsClock.nowEpochMs() }
         val before = _state.value
         _state.value = FriendsUiState(
@@ -563,7 +574,7 @@ object FriendsRepository {
             "read_here" -> payload.text("user_id")?.let { friend -> setUnread(friend) { 0 } }
             "request" -> {
                 val person = decode(payload, FriendPerson.serializer()) ?: return
-                refresh()
+                refreshState()
                 show(
                     FriendNotice(
                         id = "request-${person.userId}",
@@ -574,12 +585,12 @@ object FriendsRepository {
                 )
             }
             "friend_added" -> {
-                refresh()
+                refreshState()
                 refreshHome()
             }
             "friend_removed" -> {
                 payload.text("user_id")?.let(::forget)
-                refresh()
+                refreshState()
                 refreshHome()
             }
             "invite" -> decode(payload, FriendInvite.serializer())?.let { onInvite(it) }

@@ -1705,11 +1705,15 @@
     <string name="profile_avatar_url_invalid">Enter a valid http:// or https:// image URL.</string>
     <string name="profile_choose_avatar">Choose an avatar</string>
     <string name="profile_choose_avatar_below">Choose an avatar below.</string>
+    <string name="profile_choose_custom_image">Choose custom image…</string>
+    <string name="profile_choose_custom_image_dialog_title">Choose profile picture</string>
     <string name="profile_create_profile">Create Profile</string>
     <string name="profile_custom_avatar_selected">Custom avatar URL selected.</string>
     <string name="profile_custom_avatar_url">Custom avatar URL</string>
     <string name="profile_custom_avatar_url_description">Paste an image link, or leave this empty to use the built-in avatar catalog.</string>
     <string name="profile_custom_avatar_url_placeholder">https://example.com/avatar.png</string>
+    <string name="profile_custom_image_invalid">The selected file could not be read as a PNG or JPEG image.</string>
+    <string name="profile_custom_image_upload_failed">Could not upload the image. Please try again.</string>
     <string name="profile_delete_confirm_message">All data for &quot;%1$s&quot; will be permanently deleted.</string>
     <string name="profile_delete_title">Delete Profile</string>
     <string name="profile_edit_add_title">Add Profile</string>
@@ -1732,6 +1736,7 @@
     <string name="profile_select_avatar">Select an avatar for this profile.</string>
     <string name="profile_set_pin_lock">Set PIN Lock</string>
     <string name="profile_unnamed">Unnamed profile</string>
+    <string name="profile_uploading_custom_image">Uploading image…</string>
     <string name="profile_use_primary_addons">Use Primary Addons</string>
     <string name="profile_use_primary_addons_description">Share the main profile's addon setup instead of managing a separate list.</string>
     <string name="profile_who_is_watching">Who&apos;s watching?</string>

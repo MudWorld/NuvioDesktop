@@ -982,9 +982,17 @@
     <string name="pin_locked_try_again">Gesperrt. Versuche es in %1$ds erneut</string>
     <string name="profile_avatar_options_pending">Avatar-Optionen erscheinen hier, wenn der Katalog geladen wird.</string>
     <string name="profile_avatar_selected">Avatar: %1$s</string>
+    <string name="profile_avatar_url_invalid">Gib eine gültige http://- oder https://-Bildadresse ein.</string>
     <string name="profile_choose_avatar">Avatar auswählen</string>
     <string name="profile_choose_avatar_below">Wähle unten einen Avatar.</string>
+    <string name="profile_choose_custom_image">Eigenes Bild wählen…</string>
+    <string name="profile_choose_custom_image_dialog_title">Eigenes Profilbild wählen</string>
     <string name="profile_create_profile">Profil erstellen</string>
+    <string name="profile_custom_avatar_selected">Eigenes Profilbild ausgewählt.</string>
+    <string name="profile_custom_avatar_url">Eigenes Profilbild</string>
+    <string name="profile_custom_avatar_url_description">Füge einen Bild-Link ein, wähle eine eigene Datei oder lasse das Feld leer für den Avatar-Katalog.</string>
+    <string name="profile_custom_image_invalid">Die ausgewählte Datei konnte nicht als PNG- oder JPEG-Bild gelesen werden.</string>
+    <string name="profile_custom_image_upload_failed">Das Bild konnte nicht hochgeladen werden. Bitte versuche es erneut.</string>
     <string name="profile_delete_confirm_message">Alle Daten für &quot;%1$s&quot; werden dauerhaft gelöscht.</string>
     <string name="profile_delete_title">Profil löschen</string>
     <string name="profile_edit_add_title">Profil hinzufügen</string>
@@ -1007,6 +1015,7 @@
     <string name="profile_select_avatar">Wähle einen Avatar für dieses Profil.</string>
     <string name="profile_set_pin_lock">PIN-Sperre einrichten</string>
     <string name="profile_unnamed">Unbenanntes Profil</string>
+    <string name="profile_uploading_custom_image">Bild wird hochgeladen…</string>
     <string name="profile_use_primary_addons">Primäre Addons verwenden</string>
     <string name="profile_use_primary_addons_description">Das Addon-Setup des Hauptprofils mitverwenden, statt eine separate Liste zu pflegen.</string>
     <string name="profile_who_is_watching">Wer schaut?</string>

@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.NuvioAsyncImage as AsyncImage
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
+import com.nuvio.app.core.auth.isAnonymous
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioScreen
@@ -50,6 +51,7 @@ import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioSurfaceCard
 import com.nuvio.app.core.ui.themePalette
+import com.nuvio.app.features.friends.FriendsRepository
 import com.nuvio.app.features.membership.CosmeticEntitlement
 import com.nuvio.app.features.membership.MemberAccessRepository
 import com.nuvio.app.features.membership.ProfileBackgroundRepository
@@ -81,9 +83,15 @@ fun ProfileEditScreen(
     var selectedBackgroundUrl by rememberSaveable { mutableStateOf(currentProfile?.profileBackgroundUrl) }
     var usesPrimaryAddons by rememberSaveable { mutableStateOf(currentProfile?.usesPrimaryAddons ?: false) }
     var isSaving by remember { mutableStateOf(false) }
+    var isUploadingAvatar by remember { mutableStateOf(false) }
+    var customAvatarError by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showPinSetup by remember { mutableStateOf(false) }
     var showPinClear by remember { mutableStateOf(false) }
+    val authState by AuthRepository.state.collectAsStateWithLifecycle()
+    val canUploadCustomAvatar = CustomAvatarPicker.isSupported &&
+        authState is AuthState.Authenticated &&
+        !authState.isAnonymous
     val memberAccess by remember {
         MemberAccessRepository.ensureStarted()
         MemberAccessRepository.access
@@ -142,6 +150,9 @@ fun ProfileEditScreen(
         }
 
         item {
+            val chooseImageDialogTitle = stringResource(Res.string.profile_choose_custom_image_dialog_title)
+            val invalidImageError = stringResource(Res.string.profile_custom_image_invalid)
+            val uploadFailedError = stringResource(Res.string.profile_custom_image_upload_failed)
             NuvioSurfaceCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -154,19 +165,65 @@ fun ProfileEditScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (canUploadCustomAvatar) {
+                        NuvioPrimaryButton(
+                            text = if (isUploadingAvatar) {
+                                stringResource(Res.string.profile_uploading_custom_image)
+                            } else {
+                                stringResource(Res.string.profile_choose_custom_image)
+                            },
+                            enabled = !isUploadingAvatar && !isSaving,
+                            onClick = {
+                                customAvatarError = null
+                                isUploadingAvatar = true
+                                scope.launch {
+                                    when (val picked = CustomAvatarPicker.pickAndEncodeJpeg(chooseImageDialogTitle)) {
+                                        PickedAvatarResult.Cancelled,
+                                        PickedAvatarResult.Unsupported -> Unit
+                                        PickedAvatarResult.InvalidImage -> {
+                                            customAvatarError = invalidImageError
+                                        }
+                                        is PickedAvatarResult.Ready -> {
+                                            val targetProfileIndex = currentProfile?.profileIndex
+                                                ?: ((1..MAX_PROFILES).toSet() - profileState.profiles.map { it.profileIndex }.toSet())
+                                                    .minOrNull()
+                                                ?: 1
+                                            val uploadedUrl = ProfileRepository.uploadCustomAvatar(
+                                                profileIndex = targetProfileIndex,
+                                                jpegBytes = picked.jpegBytes,
+                                            )
+                                            if (uploadedUrl != null) {
+                                                avatarUrl = uploadedUrl
+                                                selectedAvatarId = null
+                                                if (targetProfileIndex == 1) {
+                                                    FriendsRepository.refresh()
+                                                }
+                                            } else {
+                                                customAvatarError = uploadFailedError
+                                            }
+                                        }
+                                    }
+                                    isUploadingAvatar = false
+                                }
+                            },
+                        )
+                    }
                     NuvioInputField(
                         value = avatarUrl,
                         onValueChange = { value ->
                             avatarUrl = value
+                            customAvatarError = null
                             if (value.isNotBlank()) {
                                 selectedAvatarId = null
                             }
                         },
                         placeholder = stringResource(Res.string.profile_custom_avatar_url_placeholder),
                     )
-                    if (avatarUrlIsInvalid) {
+                    val shownError = customAvatarError
+                        ?: if (avatarUrlIsInvalid) stringResource(Res.string.profile_avatar_url_invalid) else null
+                    if (shownError != null) {
                         Text(
-                            text = stringResource(Res.string.profile_avatar_url_invalid),
+                            text = shownError,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -229,6 +286,7 @@ fun ProfileEditScreen(
                         selectedAvatarId = selectedAvatarId.takeIf { customAvatarUrl == null },
                         onAvatarSelected = { avatar ->
                             avatarUrl = ""
+                            customAvatarError = null
                             selectedAvatarId = avatar.id
                         },
                     )
@@ -280,11 +338,17 @@ fun ProfileEditScreen(
                 } else {
                     stringResource(Res.string.collections_editor_save_changes)
                 },
-                enabled = name.isNotBlank() && !avatarUrlIsInvalid && !isSaving,
+                enabled = name.isNotBlank() && !avatarUrlIsInvalid && !isSaving && !isUploadingAvatar,
                 onClick = {
                     isSaving = true
                     scope.launch {
                         val avatarColorHex = visibleAvatarItem?.bgColor ?: fallbackColorHex
+                        val targetIndex = if (isNew) {
+                            ((1..MAX_PROFILES).toSet() - profileState.profiles.map { it.profileIndex }.toSet())
+                                .minOrNull()
+                        } else {
+                            currentProfile?.profileIndex
+                        }
                         if (isNew) {
                             ProfileRepository.createProfile(
                                 name = name,
@@ -304,6 +368,11 @@ fun ProfileEditScreen(
                                 profileBackgroundUrl = selectedBackgroundUrl,
                                 usesPrimaryAddons = usesPrimaryAddons,
                             )
+                        }
+                        if (targetIndex == 1) {
+                            val updated = ProfileRepository.state.value.profiles.find { it.profileIndex == 1 }
+                            val shareable = updated?.let { AvatarRepository.shareableImageUrl(it) }
+                            FriendsRepository.refreshAvatar(shareable)
                         }
                         isSaving = false
                         onSaved()
