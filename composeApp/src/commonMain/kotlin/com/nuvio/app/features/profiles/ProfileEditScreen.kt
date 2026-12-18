@@ -44,6 +44,7 @@ import com.nuvio.app.core.ui.NuvioAsyncImage as AsyncImage
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.auth.isAnonymous
+import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioScreen
@@ -85,6 +86,7 @@ fun ProfileEditScreen(
     var isSaving by remember { mutableStateOf(false) }
     var isUploadingAvatar by remember { mutableStateOf(false) }
     var customAvatarError by remember { mutableStateOf<String?>(null) }
+    var pickedImage by remember { mutableStateOf<PickedAvatarImage?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showPinSetup by remember { mutableStateOf(false) }
     var showPinClear by remember { mutableStateOf(false) }
@@ -152,7 +154,6 @@ fun ProfileEditScreen(
         item {
             val chooseImageDialogTitle = stringResource(Res.string.profile_choose_custom_image_dialog_title)
             val invalidImageError = stringResource(Res.string.profile_custom_image_invalid)
-            val uploadFailedError = stringResource(Res.string.profile_custom_image_upload_failed)
             NuvioSurfaceCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -165,60 +166,64 @@ fun ProfileEditScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    val ownPicture = isOwnUploadedAvatar(avatarUrl)
                     if (canUploadCustomAvatar) {
                         NuvioPrimaryButton(
-                            text = if (isUploadingAvatar) {
-                                stringResource(Res.string.profile_uploading_custom_image)
-                            } else {
-                                stringResource(Res.string.profile_choose_custom_image)
+                            text = when {
+                                isUploadingAvatar -> stringResource(Res.string.profile_uploading_custom_image)
+                                ownPicture -> stringResource(Res.string.profile_change_custom_image)
+                                else -> stringResource(Res.string.profile_choose_custom_image)
                             },
-                            enabled = !isUploadingAvatar && !isSaving,
+                            enabled = !isUploadingAvatar && !isSaving && pickedImage == null,
                             onClick = {
                                 customAvatarError = null
-                                isUploadingAvatar = true
                                 scope.launch {
-                                    when (val picked = CustomAvatarPicker.pickAndEncodeJpeg(chooseImageDialogTitle)) {
+                                    when (val picked = CustomAvatarPicker.pickImage(chooseImageDialogTitle)) {
                                         PickedAvatarResult.Cancelled,
                                         PickedAvatarResult.Unsupported -> Unit
-                                        PickedAvatarResult.InvalidImage -> {
-                                            customAvatarError = invalidImageError
-                                        }
-                                        is PickedAvatarResult.Ready -> {
-                                            val targetProfileIndex = currentProfile?.profileIndex
-                                                ?: ((1..MAX_PROFILES).toSet() - profileState.profiles.map { it.profileIndex }.toSet())
-                                                    .minOrNull()
-                                                ?: 1
-                                            val uploadedUrl = ProfileRepository.uploadCustomAvatar(
-                                                profileIndex = targetProfileIndex,
-                                                jpegBytes = picked.jpegBytes,
-                                            )
-                                            if (uploadedUrl != null) {
-                                                avatarUrl = uploadedUrl
-                                                selectedAvatarId = null
-                                                if (targetProfileIndex == 1) {
-                                                    FriendsRepository.refresh()
-                                                }
-                                            } else {
-                                                customAvatarError = uploadFailedError
-                                            }
-                                        }
+                                        PickedAvatarResult.InvalidImage -> customAvatarError = invalidImageError
+                                        is PickedAvatarResult.Picked -> pickedImage = picked.image
                                     }
-                                    isUploadingAvatar = false
                                 }
                             },
                         )
                     }
-                    NuvioInputField(
-                        value = avatarUrl,
-                        onValueChange = { value ->
-                            avatarUrl = value
-                            customAvatarError = null
-                            if (value.isNotBlank()) {
-                                selectedAvatarId = null
-                            }
-                        },
-                        placeholder = stringResource(Res.string.profile_custom_avatar_url_placeholder),
-                    )
+                    if (ownPicture) {
+                        // Our own upload: no long address in the field, just say so and offer to remove it.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(Res.string.profile_custom_image_chosen),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            DialogButton(
+                                text = stringResource(Res.string.profile_custom_image_remove),
+                                onClick = {
+                                    avatarUrl = ""
+                                    customAvatarError = null
+                                    if (selectedAvatarId == null) selectedAvatarId = avatars.firstOrNull()?.id
+                                },
+                                enabled = !isUploadingAvatar && !isSaving,
+                            )
+                        }
+                    } else {
+                        NuvioInputField(
+                            value = avatarUrl,
+                            onValueChange = { value ->
+                                avatarUrl = value
+                                customAvatarError = null
+                                if (value.isNotBlank()) {
+                                    selectedAvatarId = null
+                                }
+                            },
+                            placeholder = stringResource(Res.string.profile_custom_avatar_url_placeholder),
+                        )
+                    }
                     val shownError = customAvatarError
                         ?: if (avatarUrlIsInvalid) stringResource(Res.string.profile_avatar_url_invalid) else null
                     if (shownError != null) {
@@ -424,6 +429,34 @@ fun ProfileEditScreen(
         },
         onDismiss = { showDeleteConfirm = false },
     )
+
+    pickedImage?.let { image ->
+        val invalidImageError = stringResource(Res.string.profile_custom_image_invalid)
+        val uploadFailedError = stringResource(Res.string.profile_custom_image_upload_failed)
+        AvatarCropDialog(
+            image = image,
+            onDismiss = { pickedImage = null },
+            onConfirm = { crop ->
+                pickedImage = null
+                isUploadingAvatar = true
+                scope.launch {
+                    val jpeg = CustomAvatarPicker.encode(image, crop)
+                    if (jpeg == null) {
+                        customAvatarError = invalidImageError
+                    } else {
+                        val uploadedUrl = ProfileRepository.uploadCustomAvatar(jpeg)
+                        if (uploadedUrl != null) {
+                            avatarUrl = uploadedUrl
+                            selectedAvatarId = null
+                        } else {
+                            customAvatarError = uploadFailedError
+                        }
+                    }
+                    isUploadingAvatar = false
+                }
+            },
+        )
+    }
 
     if (showPinSetup && currentProfile != null) {
         PinSetupDialog(

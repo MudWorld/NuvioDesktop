@@ -1737,6 +1737,14 @@
     <string name="profile_set_pin_lock">Set PIN Lock</string>
     <string name="profile_unnamed">Unnamed profile</string>
     <string name="profile_uploading_custom_image">Uploading image…</string>
+    <string name="profile_change_custom_image">Choose another image…</string>
+    <string name="profile_custom_image_chosen">Own picture chosen. It is used once you save.</string>
+    <string name="profile_custom_image_remove">Remove</string>
+    <string name="profile_crop_title">Choose the part to show</string>
+    <string name="profile_crop_hint">Drag the picture to move it. The circle shows what friends will see.</string>
+    <string name="profile_crop_zoom">Zoom</string>
+    <string name="profile_crop_cancel">Cancel</string>
+    <string name="profile_crop_apply">Use picture</string>
     <string name="profile_use_primary_addons">Use Primary Addons</string>
     <string name="profile_use_primary_addons_description">Share the main profile's addon setup instead of managing a separate list.</string>
     <string name="profile_who_is_watching">Who&apos;s watching?</string>

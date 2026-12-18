@@ -1016,6 +1016,14 @@
     <string name="profile_set_pin_lock">PIN-Sperre einrichten</string>
     <string name="profile_unnamed">Unbenanntes Profil</string>
     <string name="profile_uploading_custom_image">Bild wird hochgeladen…</string>
+    <string name="profile_change_custom_image">Anderes Bild wählen…</string>
+    <string name="profile_custom_image_chosen">Eigenes Bild gewählt. Es gilt, sobald du speicherst.</string>
+    <string name="profile_custom_image_remove">Entfernen</string>
+    <string name="profile_crop_title">Ausschnitt wählen</string>
+    <string name="profile_crop_hint">Zieh das Bild an die richtige Stelle. Der Kreis zeigt, was deine Freunde sehen.</string>
+    <string name="profile_crop_zoom">Zoom</string>
+    <string name="profile_crop_cancel">Abbrechen</string>
+    <string name="profile_crop_apply">Bild übernehmen</string>
     <string name="profile_use_primary_addons">Primäre Addons verwenden</string>
     <string name="profile_use_primary_addons_description">Das Addon-Setup des Hauptprofils mitverwenden, statt eine separate Liste zu pflegen.</string>
     <string name="profile_who_is_watching">Wer schaut?</string>
