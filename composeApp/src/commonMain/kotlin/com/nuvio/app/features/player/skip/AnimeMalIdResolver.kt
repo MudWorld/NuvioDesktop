@@ -11,17 +11,34 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+internal data class ResolvedAnimeIds(
+    val malId: String?,
+    val anilistId: String?,
+)
+
 internal object AnimeMalIdResolver {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val cacheMutex = Mutex()
-    private val cache = HashMap<String, String?>()
+    private val cache = HashMap<String, ResolvedAnimeIds?>()
 
     suspend fun resolveMalId(
         imdbId: String?,
         tmdbId: String? = null,
         title: String? = null,
         season: Int? = null,
-    ): String? {
+    ): String? = resolveIds(
+        imdbId = imdbId,
+        tmdbId = tmdbId,
+        title = title,
+        season = season,
+    )?.malId
+
+    suspend fun resolveIds(
+        imdbId: String?,
+        tmdbId: String? = null,
+        title: String? = null,
+        season: Int? = null,
+    ): ResolvedAnimeIds? {
         val cleanImdb = imdbId?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) }
         val cleanTmdb = tmdbId?.trim()?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
         val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() }
@@ -51,23 +68,30 @@ internal object AnimeMalIdResolver {
         tmdbId: String?,
         title: String?,
         season: Int?,
-    ): String? {
-        if (imdbId != null) {
-            fetchArm("https://arm.haglund.dev/api/v2/imdb?id=$imdbId", season)?.let { return it }
-        }
-        if (tmdbId != null) {
-            fetchArm("https://arm.haglund.dev/api/v2/themoviedb?id=$tmdbId", season)?.let { return it }
+    ): ResolvedAnimeIds? {
+        val armResult = (if (imdbId != null) {
+            fetchArm("https://arm.haglund.dev/api/v2/imdb?id=$imdbId", season)
+        } else {
+            null
+        }) ?: (if (tmdbId != null) {
+            fetchArm("https://arm.haglund.dev/api/v2/themoviedb?id=$tmdbId", season)
+        } else {
+            null
+        })
+        if (armResult != null) {
+            if (armResult.malId != null || title == null) return armResult
+            return armResult.copy(malId = fetchJikan(title, season))
         }
         if (title != null) {
-            fetchJikan(title, season)?.let { return it }
+            fetchJikan(title, season)?.let { return ResolvedAnimeIds(malId = it, anilistId = null) }
         }
         return null
     }
 
-    private suspend fun fetchArm(url: String, season: Int?): String? {
+    private suspend fun fetchArm(url: String, season: Int?): ResolvedAnimeIds? {
         return try {
             val body = httpGetText(url)
-            parseArmMalId(body, season)
+            parseArmIds(body, season)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -88,19 +112,26 @@ internal object AnimeMalIdResolver {
         }
     }
 
-    internal fun parseArmMalId(jsonText: String, season: Int?): String? {
+    internal fun parseArmMalId(jsonText: String, season: Int?): String? =
+        parseArmIds(jsonText, season)?.malId
+
+    internal fun parseArmIds(jsonText: String, season: Int?): ResolvedAnimeIds? {
         val array = runCatching { json.parseToJsonElement(jsonText).jsonArray }.getOrNull() ?: return null
         data class Entry(
-            val malId: Int,
+            val malId: Int?,
+            val anilistId: Int?,
             val media: String,
             val tmdbSeason: Int?,
             val tvdbSeason: Int?,
         )
         val entries = array.mapNotNull { elem ->
             val obj = elem as? JsonObject ?: return@mapNotNull null
-            val mal = obj["myanimelist"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            val mal = obj["myanimelist"]?.jsonPrimitive?.intOrNull
+            val anilist = obj["anilist"]?.jsonPrimitive?.intOrNull
+            if (mal == null && anilist == null) return@mapNotNull null
             Entry(
                 malId = mal,
+                anilistId = anilist,
                 media = obj["media"]?.jsonPrimitive?.content.orEmpty(),
                 tmdbSeason = obj["themoviedb-season"]?.jsonPrimitive?.intOrNull,
                 tvdbSeason = obj["thetvdb-season"]?.jsonPrimitive?.intOrNull,
@@ -119,7 +150,10 @@ internal object AnimeMalIdResolver {
             }
             ?: entries.firstOrNull { it.media.equals("TV", ignoreCase = true) }
             ?: entries.first()
-        return best.malId.toString()
+        return ResolvedAnimeIds(
+            malId = best.malId?.toString(),
+            anilistId = best.anilistId?.toString(),
+        )
     }
 
     internal fun parseJikanMalId(jsonText: String, title: String?, season: Int?): String? {
