@@ -54,13 +54,18 @@ object SkipIntroRepository {
         // Resolve IMDB -> season-specific MAL/AniList via Simkl full_anime_seasons, with keyless ARM/Jikan fallback
         val simklIdsDeferred = async { SimklIdResolver.resolveIdsForImdbEpisode(imdbId, season, episode) }
         val simklIds = simklIdsDeferred.await()
-        val malId = simklIds?.mal ?: AnimeMalIdResolver.resolveMalId(
-            imdbId = imdbId,
-            tmdbId = tmdbId,
-            title = title,
-            season = season,
-        )
-        val anilistId = simklIds?.anilist
+        val armIds = if (simklIds?.mal == null || simklIds.anilist == null) {
+            AnimeMalIdResolver.resolveIds(
+                imdbId = imdbId,
+                tmdbId = tmdbId,
+                title = title,
+                season = season,
+            )
+        } else {
+            null
+        }
+        val malId = simklIds?.mal ?: armIds?.malId
+        val anilistId = simklIds?.anilist ?: armIds?.anilistId
 
         // Remap the TVDB episode number to the anime-entry-local episode number.
         val animeEpisode = if (simklIds != null) {
@@ -111,14 +116,24 @@ object SkipIntroRepository {
             ).also { cache[cacheKey] = it }
         }
 
-        val malId = AnimeMalIdResolver.resolveMalId(
+        val armIds = AnimeMalIdResolver.resolveIds(
             imdbId = null,
             tmdbId = tmdbId,
             title = title,
             season = season,
         )
-        val aniSkip = if (malId != null) fetchFromAniSkip(malId, episode) else emptyList()
-        return@coroutineScope aniSkip.also { cache[cacheKey] = it }
+        val aniSkipDeferred = async {
+            val malId = armIds?.malId
+            if (malId != null) fetchFromAniSkip(malId, episode) else emptyList()
+        }
+        val animeSkipDeferred = async {
+            val anilistId = armIds?.anilistId
+            if (anilistId != null) fetchFromAnimeSkip(anilistId, episode, season = null) else emptyList()
+        }
+        return@coroutineScope mergeByPriority(
+            animeSkipDeferred.await(),
+            aniSkipDeferred.await(),
+        ).also { cache[cacheKey] = it }
     }
 
     suspend fun getSkipIntervalsForMal(
