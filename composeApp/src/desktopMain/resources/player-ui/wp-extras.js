@@ -178,6 +178,7 @@
     subs2Button.hidden = subtitleTracks.length < 2;
     renderEndsAt();
     renderFriendPrompt();
+    syncPreviewMediaState();
   };
 
   const originalPlayerControls = window.playerControls;
@@ -199,17 +200,30 @@
     return result;
   };
 
-  // --- preview picture above the timeline -------------------------------------------------
+  // --- preview picture above the timeline (Netflix / YouTube style) -----------------------
   const preview = document.createElement("div");
   preview.className = "wp-scrub-preview";
   preview.hidden = true;
-  preview.innerHTML = '<img alt=""><span></span>';
+  preview.innerHTML = '<div class="wp-scrub-preview-frame"><img alt=""></div><div class="wp-scrub-preview-chapter" hidden></div><span class="wp-scrub-preview-time"></span>';
   document.body.appendChild(preview);
   const previewImage = preview.querySelector("img");
-  const previewTime = preview.querySelector("span");
-  let lastRequestedMs = -1;
+  const previewChapter = preview.querySelector(".wp-scrub-preview-chapter");
+  const previewTime = preview.querySelector(".wp-scrub-preview-time");
+
+  const PREVIEW_CACHE_MAX = 90;
+  const PREVIEW_THROTTLE_MS = 110;
+  const previewCache = new Map();
+  let mediaSignature = "";
+  let warmedSignature = "";
+  let lastRequestedBucket = -1;
   let lastRequestAt = 0;
   let pendingTimer = null;
+  let isHoveringSeek = false;
+  let isPointerScrubbing = false;
+  let currentPreviewMs = -1;
+  let displayedPreviewMs = -1;
+  let keyboardPreviewTimer = null;
+  let keyboardPreviewMs = -1;
 
   const formatClock = ms => {
     const total = Math.max(0, Math.floor(ms / 1000));
@@ -219,49 +233,251 @@
     return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   };
 
-  const requestPreview = ms => {
-    clearTimeout(pendingTimer);
-    const now = Date.now();
-    const fire = () => {
-      lastRequestAt = Date.now();
-      lastRequestedMs = ms;
-      send("scrubPreview", ms);
-    };
-    if (Math.abs(ms - lastRequestedMs) < 2000) return;
-    if (now - lastRequestAt > 180) fire(); else pendingTimer = setTimeout(fire, 180);
+  const chapterAt = ms => {
+    const chapters = Array.isArray(state.chapters) ? state.chapters : [];
+    let match = "";
+    for (let i = 0; i < chapters.length; i++) {
+      const ch = chapters[i];
+      if (ch && Number(ch.startMs) <= ms) {
+        match = String(ch.title || "");
+      } else {
+        break;
+      }
+    }
+    return match;
   };
 
-  const showPreviewAt = clientX => {
-    const durationMs = Number(state.durationMs) || 0;
-    if (!state.wpScrubPreviewEnabled || durationMs <= 0) {
-      preview.hidden = true;
-      return;
-    }
-    const rect = seek.getBoundingClientRect();
-    const fraction = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    const ms = Math.round(durationMs * fraction);
-    previewTime.textContent = formatClock(ms);
-    preview.hidden = false;
-    const width = preview.offsetWidth || 180;
-    preview.style.left = `${Math.max(8, Math.min(window.innerWidth - width - 8, clientX - width / 2))}px`;
-    preview.style.top = `${rect.top - preview.offsetHeight - 12}px`;
-    requestPreview(ms);
+  const currentMediaSignature = () => {
+    const durationSec = Math.round((Number(state.durationMs) || 0) / 1000);
+    return `${state.title || ""}|${state.episode || ""}|${durationSec}`;
   };
+
+  const resetPreviewCache = () => {
+    previewCache.clear();
+    lastRequestedBucket = -1;
+    warmedSignature = "";
+    currentPreviewMs = -1;
+    displayedPreviewMs = -1;
+    keyboardPreviewMs = -1;
+    preview.classList.remove("has-image", "loading");
+    previewImage.removeAttribute("src");
+  };
+
+  const maybeWarmup = () => {
+    const durationMs = Number(state.durationMs) || 0;
+    if (!state.wpScrubPreviewEnabled || durationMs <= 0 || state.isLoading) return;
+    const sig = currentMediaSignature();
+    if (!sig || warmedSignature === sig) return;
+    warmedSignature = sig;
+    send("scrubPreviewWarmup", 0);
+  };
+
   const hidePreview = () => {
     preview.hidden = true;
     clearTimeout(pendingTimer);
+    pendingTimer = null;
+    clearTimeout(keyboardPreviewTimer);
+    keyboardPreviewTimer = null;
+    keyboardPreviewMs = -1;
+    currentPreviewMs = -1;
+    lastRequestedBucket = -1;
   };
 
-  seek.addEventListener("pointermove", event => showPreviewAt(event.clientX));
-  seek.addEventListener("pointerleave", () => {
-    if (!isScrubbing) hidePreview();
+  const syncPreviewMediaState = () => {
+    const sig = currentMediaSignature();
+    if (sig !== mediaSignature) {
+      mediaSignature = sig;
+      resetPreviewCache();
+      hidePreview();
+    }
+    const durationMs = Number(state.durationMs) || 0;
+    if (!state.wpScrubPreviewEnabled || durationMs <= 0 || state.isInPip || activeModal) {
+      if (!preview.hidden) hidePreview();
+      return;
+    }
+    if (!state.isLoading && state.controlsVisible) {
+      maybeWarmup();
+    }
+    if (!state.controlsVisible && !isHoveringSeek && !isPointerScrubbing && !isScrubbing && !keyboardPreviewTimer) {
+      if (!preview.hidden) hidePreview();
+    }
+  };
+
+  const findNearbyCachedFrame = bucketSec => {
+    if (previewCache.has(bucketSec)) return { sec: bucketSec, url: previewCache.get(bucketSec), exact: true };
+    for (let delta = 1; delta <= 4; delta++) {
+      if (previewCache.has(bucketSec - delta)) return { sec: bucketSec - delta, url: previewCache.get(bucketSec - delta), exact: false };
+      if (previewCache.has(bucketSec + delta)) return { sec: bucketSec + delta, url: previewCache.get(bucketSec + delta), exact: false };
+    }
+    return null;
+  };
+
+  const requestPreview = ms => {
+    const bucketSec = Math.max(0, Math.round(ms / 1000));
+    if (bucketSec === lastRequestedBucket) return;
+    clearTimeout(pendingTimer);
+    const fire = () => {
+      pendingTimer = null;
+      lastRequestAt = Date.now();
+      lastRequestedBucket = bucketSec;
+      send("scrubPreview", bucketSec * 1000);
+    };
+    const elapsed = Date.now() - lastRequestAt;
+    if (elapsed >= PREVIEW_THROTTLE_MS) {
+      fire();
+    } else {
+      pendingTimer = setTimeout(fire, PREVIEW_THROTTLE_MS - elapsed);
+    }
+  };
+
+  const showPreviewForMs = (rawMs, clientX) => {
+    const durationMs = Number(state.durationMs) || 0;
+    if (!state.wpScrubPreviewEnabled || durationMs <= 0 || state.isInPip || activeModal) {
+      hidePreview();
+      return;
+    }
+    const rect = seek.getBoundingClientRect();
+    if (rect.width <= 0) {
+      hidePreview();
+      return;
+    }
+    const ms = Math.max(0, Math.min(durationMs, Math.round(rawMs)));
+    currentPreviewMs = ms;
+    previewTime.textContent = formatClock(ms);
+    const chTitle = chapterAt(ms);
+    previewChapter.textContent = chTitle;
+    previewChapter.hidden = !chTitle;
+
+    preview.hidden = false;
+    const width = preview.offsetWidth || 224;
+    const targetX = typeof clientX === "number" && Number.isFinite(clientX)
+      ? clientX
+      : rect.left + (ms / Math.max(1, durationMs)) * rect.width;
+    const clampedLeft = Math.max(12, Math.min(window.innerWidth - width - 12, targetX - width / 2));
+    const bottomOffset = Math.max(16, window.innerHeight - rect.top + 14);
+    preview.style.left = `${clampedLeft}px`;
+    preview.style.top = "auto";
+    preview.style.bottom = `${bottomOffset}px`;
+
+    const bucketSec = Math.round(ms / 1000);
+    const cached = findNearbyCachedFrame(bucketSec);
+    if (cached && cached.exact) {
+      if (previewImage.src !== cached.url) previewImage.src = cached.url;
+      displayedPreviewMs = cached.sec * 1000;
+      preview.classList.add("has-image");
+      preview.classList.remove("loading");
+      return;
+    }
+    if (cached) {
+      if (previewImage.src !== cached.url) previewImage.src = cached.url;
+      displayedPreviewMs = cached.sec * 1000;
+      preview.classList.add("has-image", "loading");
+    } else {
+      preview.classList.add("loading");
+    }
+    maybeWarmup();
+    requestPreview(ms);
+  };
+
+  const showPreviewAtClientX = clientX => {
+    const durationMs = Number(state.durationMs) || 0;
+    if (durationMs <= 0) {
+      hidePreview();
+      return;
+    }
+    const rect = seek.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const fraction = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    showPreviewForMs(durationMs * fraction, clientX);
+  };
+
+  seek.addEventListener("pointerenter", event => {
+    isHoveringSeek = true;
+    clearTimeout(keyboardPreviewTimer);
+    keyboardPreviewTimer = null;
+    showPreviewAtClientX(event.clientX);
   });
-  seek.addEventListener("change", hidePreview);
+  seek.addEventListener("pointermove", event => {
+    isHoveringSeek = true;
+    showPreviewAtClientX(event.clientX);
+  });
+  seek.addEventListener("pointerdown", event => {
+    isPointerScrubbing = true;
+    clearTimeout(keyboardPreviewTimer);
+    keyboardPreviewTimer = null;
+    showPreviewAtClientX(event.clientX);
+  });
+  seek.addEventListener("input", () => {
+    showPreviewForMs(rangePositionMs());
+  });
+  seek.addEventListener("pointerleave", () => {
+    isHoveringSeek = false;
+    if (!isPointerScrubbing && !isScrubbing) hidePreview();
+  });
+  seek.addEventListener("change", () => {
+    isPointerScrubbing = false;
+    if (!isHoveringSeek) hidePreview();
+  });
+  window.addEventListener("pointermove", event => {
+    if (isPointerScrubbing || isScrubbing) {
+      showPreviewAtClientX(event.clientX);
+    }
+  });
+  window.addEventListener("pointerup", () => {
+    if (!isPointerScrubbing) return;
+    isPointerScrubbing = false;
+    if (!isHoveringSeek) hidePreview();
+  });
+  window.addEventListener("pointercancel", () => {
+    if (!isPointerScrubbing) return;
+    isPointerScrubbing = false;
+    hidePreview();
+  });
+
+  // Show preview above the timeline when fast-forwarding / rewinding with keyboard shortcuts.
+  window.addEventListener("keydown", event => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (activeModal || state.isInPip || !state.wpScrubPreviewEnabled) return;
+    if (event.target && event.target.closest && event.target.closest("input:not(#seek), textarea, select, [contenteditable='true']")) return;
+    const isForward = event.code === "ArrowRight" || event.code === "KeyL";
+    const isBack = event.code === "ArrowLeft" || event.code === "KeyJ";
+    if (!isForward && !isBack) return;
+    const durationMs = Number(state.durationMs) || 0;
+    if (durationMs <= 0) return;
+    const stepMs = event.shiftKey ? 5000 : 10000;
+    const baseMs = keyboardPreviewTimer && keyboardPreviewMs >= 0
+      ? keyboardPreviewMs
+      : (isScrubbing ? Number(scrubPositionMs) || 0 : Number(state.positionMs) || 0);
+    keyboardPreviewMs = Math.max(0, Math.min(durationMs, baseMs + (isForward ? stepMs : -stepMs)));
+    showPreviewForMs(keyboardPreviewMs);
+    clearTimeout(keyboardPreviewTimer);
+    keyboardPreviewTimer = setTimeout(() => {
+      keyboardPreviewTimer = null;
+      keyboardPreviewMs = -1;
+      if (!isHoveringSeek && !isPointerScrubbing && !isScrubbing) hidePreview();
+    }, 1400);
+  });
 
   window.nuvioScrubPreview = (dataUrl, ms) => {
-    if (preview.hidden) return;
-    previewImage.src = dataUrl;
-    preview.classList.add("has-image");
+    if (!dataUrl) return;
+    const bucketSec = Math.max(0, Math.round(Number(ms) / 1000));
+    if (previewCache.has(bucketSec)) previewCache.delete(bucketSec);
+    previewCache.set(bucketSec, dataUrl);
+    if (previewCache.size > PREVIEW_CACHE_MAX) {
+      const oldestKey = previewCache.keys().next().value;
+      previewCache.delete(oldestKey);
+    }
+    if (preview.hidden || currentPreviewMs < 0) return;
+    const incomingDist = Math.abs(ms - currentPreviewMs);
+    const currentDist = displayedPreviewMs >= 0 ? Math.abs(displayedPreviewMs - currentPreviewMs) : Infinity;
+    if (!preview.classList.contains("has-image") || incomingDist <= Math.max(3000, currentDist + 500)) {
+      previewImage.src = dataUrl;
+      displayedPreviewMs = ms;
+      preview.classList.add("has-image");
+      if (incomingDist <= 1500) {
+        preview.classList.remove("loading");
+      }
+    }
   };
 
   renderExtras();

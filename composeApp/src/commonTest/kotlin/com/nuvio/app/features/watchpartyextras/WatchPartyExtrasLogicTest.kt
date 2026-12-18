@@ -6,7 +6,10 @@ import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.party.isPartyPin
 import com.nuvio.app.features.party.isValidPartyCode
 import com.nuvio.app.features.party.normalizePartyCode
+import com.nuvio.app.features.player.CURRENT_SCRUB_PREVIEW_DEFAULT_VERSION
 import com.nuvio.app.features.player.SleepTimerMode
+import com.nuvio.app.features.player.WatchPartyPlayerExtras
+import com.nuvio.app.features.player.WatchPartyPlayerExtrasState
 import com.nuvio.app.features.player.endsAtMinuteOfDay
 import com.nuvio.app.features.player.formatMinuteOfDay24h
 import com.nuvio.app.features.player.menuValue
@@ -159,5 +162,26 @@ class WatchPartyExtrasLogicTest {
     fun remotePlaybackVideoId() {
         assertEquals("tt1:2:3", RemoteMedia(type = "series", id = "tt1", season = 2, episode = 3).playbackVideoId())
         assertEquals("tt9", RemoteMedia(type = "movie", id = "tt9").playbackVideoId())
+    }
+
+    // --- 20: scrub preview defaults & migration ----------------------------------------
+    @Test
+    fun scrubPreviewIsEnabledByDefaultAndMigratesLegacyFalseOnce() {
+        assertTrue(WatchPartyPlayerExtrasState().scrubPreviewEnabled)
+        assertEquals(CURRENT_SCRUB_PREVIEW_DEFAULT_VERSION, WatchPartyPlayerExtrasState().scrubPreviewDefaultVersion)
+
+        val (migrated, didMigrate) = WatchPartyPlayerExtras.decodeAndMigrate(
+            """{"scrubPreviewEnabled":false,"nightModeEnabled":true}""",
+        )
+        assertTrue(didMigrate)
+        assertTrue(migrated.scrubPreviewEnabled)
+        assertTrue(migrated.nightModeEnabled)
+        assertEquals(CURRENT_SCRUB_PREVIEW_DEFAULT_VERSION, migrated.scrubPreviewDefaultVersion)
+
+        val (keptOff, didMigrateAgain) = WatchPartyPlayerExtras.decodeAndMigrate(
+            """{"scrubPreviewEnabled":false,"scrubPreviewDefaultVersion":$CURRENT_SCRUB_PREVIEW_DEFAULT_VERSION}""",
+        )
+        assertFalse(didMigrateAgain)
+        assertFalse(keptOff.scrubPreviewEnabled)
     }
 }

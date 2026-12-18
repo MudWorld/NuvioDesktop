@@ -31,6 +31,8 @@
 #include <cwctype>
 #include <deque>
 #include <functional>
+#include <iomanip>
+#include <locale>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -781,18 +783,36 @@ public:
 
     ~ThumbnailWorker() { stop(); }
 
+    void warmup(const std::string &sourceUrl, const std::string &headerFields) {
+        if (sourceUrl.empty()) return;
+        std::lock_guard<std::mutex> lock(mutex);
+        if (stopping) return;
+        ensureStartedLocked(sourceUrl, headerFields);
+    }
+
     void request(const std::string &sourceUrl, const std::string &headerFields, long long positionMs, Deliver deliver) {
+        if (sourceUrl.empty() || positionMs < 0) return;
+        std::string cachedUrl;
         {
             std::lock_guard<std::mutex> lock(mutex);
             if (stopping) return;
-            requestedMs = positionMs;
-            onDeliver = std::move(deliver);
-            if (!started) {
-                started = true;
-                url = sourceUrl;
-                headers = headerFields;
-                worker = std::thread([this]() { run(); });
+            if (url != sourceUrl || headers != headerFields) {
+                cache.clear();
+                cacheOrder.clear();
             }
+            long long bucketSec = positionMs / 1000;
+            auto it = cache.find(bucketSec);
+            if (it != cache.end()) {
+                cachedUrl = it->second;
+            } else {
+                requestedMs = positionMs;
+                onDeliver = std::move(deliver);
+                ensureStartedLocked(sourceUrl, headerFields);
+            }
+        }
+        if (!cachedUrl.empty()) {
+            if (deliver) deliver(cachedUrl, positionMs);
+            return;
         }
         cv.notify_all();
         std::lock_guard<std::mutex> lock(mutex);
@@ -815,6 +835,60 @@ public:
     }
 
 private:
+    static constexpr size_t kMaxCacheEntries = 64;
+
+    void ensureStartedLocked(const std::string &sourceUrl, const std::string &headerFields) {
+        if (finished && worker.joinable()) {
+            worker.join();
+            started = false;
+            finished = false;
+        }
+        if (!started) {
+            started = true;
+            finished = false;
+            url = sourceUrl;
+            headers = headerFields;
+            reloadNeeded = false;
+            worker = std::thread([this]() { run(); });
+        } else if (url != sourceUrl || headers != headerFields) {
+            url = sourceUrl;
+            headers = headerFields;
+            reloadNeeded = true;
+        }
+    }
+
+    bool shouldAbortCurrentSeek() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return stopping || reloadNeeded || requestedMs >= 0;
+    }
+
+    static std::string formatSecondsClassic(long long positionMs) {
+        std::ostringstream oss;
+        oss.imbue(std::locale::classic());
+        oss << std::fixed << std::setprecision(3) << ((double)positionMs / 1000.0);
+        return oss.str();
+    }
+
+    void storeInCache(long long bucketSec, const std::string &dataUrl) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (cache.find(bucketSec) == cache.end()) {
+            while (cacheOrder.size() >= kMaxCacheEntries) {
+                long long oldest = cacheOrder.front();
+                cacheOrder.pop_front();
+                cache.erase(oldest);
+            }
+            cacheOrder.push_back(bucketSec);
+        }
+        cache[bucketSec] = dataUrl;
+    }
+
+    static std::string readJpegFile(const std::filesystem::path &path) {
+        std::ifstream file(path, std::ios::binary);
+        if (!file) return std::string();
+        std::string data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        return data.size() > 64 ? data : std::string();
+    }
+
     void run() {
         MpvApi &api = mpvApi();
         wchar_t tempPath[MAX_PATH] = {};
@@ -828,7 +902,11 @@ private:
         std::string outDirUtf8 = toUtf8(outDir.wstring());
 
         mpv_handle *handle = api.create();
-        if (!handle) return;
+        if (!handle) {
+            std::lock_guard<std::mutex> lock(mutex);
+            finished = true;
+            return;
+        }
         auto opt = [&](const char *name, const char *value) { (void)api.setOptionString(handle, name, value); };
         opt("config", "no");
         opt("terminal", "no");
@@ -836,10 +914,15 @@ private:
         opt("input-default-bindings", "no");
         opt("vo", "image");
         opt("vo-image-format", "jpg");
-        opt("vo-image-jpeg-quality", "70");
+        opt("vo-image-jpeg-quality", "75");
         opt("vo-image-outdir", outDirUtf8.c_str());
+        opt("screenshot-format", "jpg");
+        opt("screenshot-jpeg-quality", "75");
         opt("vf", "scale=w=320:h=-2");
         opt("hwdec", "no");
+        opt("vd-lavc-skiploopfilter", "all");
+        opt("vd-lavc-fast", "yes");
+        opt("vd-lavc-threads", "2");
         opt("aid", "no");
         opt("sid", "no");
         opt("audio", "no");
@@ -848,62 +931,119 @@ private:
         opt("hr-seek", "no");
         opt("ytdl", "no");
         opt("cache", "yes");
-        opt("demuxer-max-bytes", "32MiB");
-        opt("demuxer-readahead-secs", "2");
+        opt("demuxer-max-bytes", "24MiB");
+        opt("demuxer-readahead-secs", "1");
+        opt("demuxer-lavf-probesize", "500000");
+        opt("demuxer-lavf-analyzeduration", "0.5");
+        opt("force-seekable", "yes");
+        opt("hls-bitrate", "min");
         opt("network-timeout", "15");
-        if (!headers.empty()) opt("http-header-fields", headers.c_str());
+        opt("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=%23%408,429,500,502,503,504,reconnect_delay_max=10");
+
+        std::string activeUrl;
+        std::string activeHeaders;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            activeUrl = url;
+            activeHeaders = headers;
+        }
+        if (!activeHeaders.empty()) opt("http-header-fields", activeHeaders.c_str());
         if (api.initialize(handle) < 0) {
             api.terminateDestroy(handle);
+            std::lock_guard<std::mutex> lock(mutex);
+            finished = true;
             return;
         }
         {
             std::lock_guard<std::mutex> lock(mutex);
             thumbMpv = handle;
         }
-        const char *load[] = {"loadfile", url.c_str(), nullptr};
+
+        const char *load[] = {"loadfile", activeUrl.c_str(), nullptr};
         api.command(handle, load);
-        bool loaded = waitForEvent(handle, 8 /* MPV_EVENT_FILE_LOADED */, 20000);
+        bool loaded = waitForEvent(handle, 8 /* MPV_EVENT_FILE_LOADED */, 20000, false);
 
         while (loaded) {
             long long target = -1;
             Deliver deliver;
+            bool needReload = false;
+            std::string nextUrl;
+            std::string nextHeaders;
             {
                 std::unique_lock<std::mutex> lock(mutex);
-                cv.wait(lock, [&]() { return stopping || requestedMs >= 0; });
+                cv.wait(lock, [&]() { return stopping || reloadNeeded || requestedMs >= 0; });
                 if (stopping) break;
-                target = requestedMs;
-                requestedMs = -1;
-                deliver = onDeliver;
+                if (reloadNeeded) {
+                    needReload = true;
+                    reloadNeeded = false;
+                    nextUrl = url;
+                    nextHeaders = headers;
+                } else {
+                    target = requestedMs;
+                    requestedMs = -1;
+                    deliver = onDeliver;
+                }
             }
+            if (needReload) {
+                if (!nextHeaders.empty()) {
+                    (void)api.setPropertyString(handle, "http-header-fields", nextHeaders.c_str());
+                }
+                const char *reloadCmd[] = {"loadfile", nextUrl.c_str(), "replace", nullptr};
+                api.command(handle, reloadCmd);
+                loaded = waitForEvent(handle, 8 /* MPV_EVENT_FILE_LOADED */, 20000, false);
+                continue;
+            }
+            if (target < 0) continue;
+
             std::error_code clearError;
             for (auto &entry : std::filesystem::directory_iterator(outDir, clearError)) {
                 std::filesystem::remove(entry.path(), clearError);
             }
-            std::string seconds = std::to_string((double)target / 1000.0);
+
+            std::string seconds = formatSecondsClassic(target);
             const char *seek[] = {"seek", seconds.c_str(), "absolute+keyframes", nullptr};
             api.command(handle, seek);
-            if (!waitForEvent(handle, 21 /* MPV_EVENT_PLAYBACK_RESTART */, 6000)) continue;
-            std::string jpeg = waitForImage(1500);
-            if (!jpeg.empty() && deliver) {
-                deliver("data:image/jpeg;base64," + base64Encode(jpeg), target);
+            if (!waitForEvent(handle, 21 /* MPV_EVENT_PLAYBACK_RESTART */, 6000, true)) continue;
+            if (shouldAbortCurrentSeek()) continue;
+
+            std::string jpeg = waitForImage(350);
+            if (jpeg.empty() && !shouldAbortCurrentSeek()) {
+                // Fallback when seek lands on the exact same keyframe and vo=image does not emit a duplicate file.
+                std::filesystem::path fallbackPath = outDir / L"shot.jpg";
+                std::string fallbackUtf8 = toUtf8(fallbackPath.wstring());
+                const char *shot[] = {"screenshot-to-file", fallbackUtf8.c_str(), "video", nullptr};
+                api.command(handle, shot);
+                for (int attempt = 0; attempt < 10 && jpeg.empty() && !shouldAbortCurrentSeek(); attempt++) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(35));
+                    jpeg = readJpegFile(fallbackPath);
+                }
+            }
+            if (!jpeg.empty()) {
+                std::string dataUrl = "data:image/jpeg;base64," + base64Encode(jpeg);
+                storeInCache(target / 1000, dataUrl);
+                if (deliver) {
+                    deliver(dataUrl, target);
+                }
             }
         }
 
         {
             std::lock_guard<std::mutex> lock(mutex);
             thumbMpv = nullptr;
+            finished = true;
         }
         api.terminateDestroy(handle);
     }
 
-    bool waitForEvent(mpv_handle *handle, int eventId, int timeoutMs) {
+    bool waitForEvent(mpv_handle *handle, int eventId, int timeoutMs, bool abortOnNewRequest) {
         auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
         while (std::chrono::steady_clock::now() < deadline) {
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                if (stopping) return false;
+                if (stopping || reloadNeeded) return false;
+                if (abortOnNewRequest && requestedMs >= 0) return false;
             }
-            mpv_event *event = mpvApi().waitEvent(handle, 0.25);
+            mpv_event *event = mpvApi().waitEvent(handle, 0.12);
             if (!event) continue;
             if ((int)event->event_id == eventId) return true;
             if (event->event_id == MPV_EVENT_SHUTDOWN) return false;
@@ -915,18 +1055,18 @@ private:
     std::string waitForImage(int timeoutMs) {
         auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
         while (std::chrono::steady_clock::now() < deadline) {
+            if (shouldAbortCurrentSeek()) return std::string();
             std::error_code ec;
             std::filesystem::path newest;
             for (auto &entry : std::filesystem::directory_iterator(outDir, ec)) {
                 if (entry.path().extension() == L".jpg" && (newest.empty() || entry.path() > newest)) newest = entry.path();
             }
             if (!newest.empty()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(40));
-                std::ifstream file(newest, std::ios::binary);
-                std::string data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-                if (data.size() > 64) return data;
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                std::string data = readJpegFile(newest);
+                if (!data.empty()) return data;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
         }
         return std::string();
     }
@@ -936,12 +1076,16 @@ private:
     std::thread worker;
     mpv_handle *thumbMpv = nullptr;
     bool started = false;
+    bool finished = false;
     bool stopping = false;
+    bool reloadNeeded = false;
     long long requestedMs = -1;
     Deliver onDeliver;
     std::string url;
     std::string headers;
     std::filesystem::path outDir;
+    std::unordered_map<long long, std::string> cache;
+    std::deque<long long> cacheOrder;
 };
 
 class WindowsMpvWebPlayer;
@@ -1371,6 +1515,14 @@ public:
 
     void setMpvString(const std::string &name, const std::string &value) {
         setStringProperty(name.c_str(), value);
+    }
+
+    void warmupThumbnail() {
+        if (shuttingDown.load()) return;
+        std::lock_guard<std::mutex> lock(thumbnailMutex);
+        if (thumbnailSourceUrl.empty()) return;
+        if (!thumbnails) thumbnails = std::make_unique<ThumbnailWorker>();
+        thumbnails->warmup(thumbnailSourceUrl, thumbnailHeaderFields);
     }
 
     void requestThumbnail(long long positionMs) {
@@ -2358,6 +2510,10 @@ private:
         }
         if (type == "scrubPreview") {
             requestThumbnail((long long)std::llround(value));
+            return;
+        }
+        if (type == "scrubPreviewWarmup") {
+            warmupThumbnail();
             return;
         }
         if (type == "resizeWindow") {

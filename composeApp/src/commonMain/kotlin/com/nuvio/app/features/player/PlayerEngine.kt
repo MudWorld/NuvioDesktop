@@ -265,7 +265,7 @@ data class PlayerControlsState(
     val wpNightModeLabel: String = "Night mode",
     val wpSecondarySubtitleLabel: String = "Second subtitle",
     val wpSecondarySubtitleNoneLabel: String = "None",
-    val wpScrubPreviewEnabled: Boolean = false,
+    val wpScrubPreviewEnabled: Boolean = true,
     /** Question of a friend that can be answered in the player; empty id = none. */
     val wpFriendPromptId: String = "",
     val wpFriendPromptText: String = "",

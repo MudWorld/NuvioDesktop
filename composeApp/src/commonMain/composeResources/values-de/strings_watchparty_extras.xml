@@ -8,8 +8,8 @@
     <string name="wp_title_language_english">Quellen: Englisch</string>
     <string name="wp_title_language_both">Quellen: Deutsch &amp; Englisch</string>
     <string name="wp_extras_section">WatchParty-Extras</string>
-    <string name="wp_scrub_preview">Vorschaubild beim Spulen</string>
-    <string name="wp_scrub_preview_description">Zeigt beim Spulen ein kleines Bild über der Zeitleiste (Dateien und HLS mit bekannter Länge).</string>
+    <string name="wp_scrub_preview">Vorschaubild an der Zeitleiste</string>
+    <string name="wp_scrub_preview_description">Zeigt beim Zeigen auf die Fortschrittsleiste und beim Vorspulen ein kleines Vorschaubild wie bei Netflix oder YouTube.</string>
     <string name="wp_night_mode">Nachtmodus</string>
     <string name="wp_night_mode_description">Leise Sprache lauter, Explosionen leiser.</string>
     <string name="wp_volume_boost">Lautstärke bis 200 %</string>

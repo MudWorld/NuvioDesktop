@@ -12,10 +12,14 @@ import kotlinx.serialization.json.Json
  * WatchParty player switches that only live on this device (never synced, so every platform keeps
  * its own choice). Stored as one small JSON blob next to the stream-link cache.
  */
+internal const val CURRENT_SCRUB_PREVIEW_DEFAULT_VERSION = 2
+
 @Serializable
 data class WatchPartyPlayerExtrasState(
-    /** Point 20: preview image above the timeline while scrubbing. Off by default. */
-    val scrubPreviewEnabled: Boolean = false,
+    /** Point 20: preview image above the timeline while hovering or scrubbing. On by default from v0.2.30. */
+    val scrubPreviewEnabled: Boolean = true,
+    /** Tracks one-time migration so existing PC installs flip scrub preview on once while honoring later manual disables. */
+    val scrubPreviewDefaultVersion: Int = CURRENT_SCRUB_PREVIEW_DEFAULT_VERSION,
     /** Point 16: night mode (dynamic range compression, quiet parts louder, loud parts softer). */
     val nightModeEnabled: Boolean = false,
     /** Point 16: allow the volume to go up to 200 % on iPad/iPhone (PC always allows it). */
@@ -47,11 +51,29 @@ object WatchPartyPlayerExtras {
 
     fun update(transform: (WatchPartyPlayerExtrasState) -> WatchPartyPlayerExtrasState) {
         ensureLoaded()
-        _state.update(transform)
+        _state.update { transform(it).copy(scrubPreviewDefaultVersion = CURRENT_SCRUB_PREVIEW_DEFAULT_VERSION) }
+        persist(_state.value)
+    }
+
+    internal fun decodeAndMigrate(raw: String?): Pair<WatchPartyPlayerExtrasState, Boolean> {
+        if (raw.isNullOrBlank()) return WatchPartyPlayerExtrasState() to false
+        val parsed = runCatching { json.decodeFromString(WatchPartyPlayerExtrasState.serializer(), raw) }
+            .getOrNull() ?: return WatchPartyPlayerExtrasState() to false
+        val hasVersionField = raw.contains("\"scrubPreviewDefaultVersion\"")
+        if (!hasVersionField || parsed.scrubPreviewDefaultVersion < CURRENT_SCRUB_PREVIEW_DEFAULT_VERSION) {
+            return parsed.copy(
+                scrubPreviewEnabled = true,
+                scrubPreviewDefaultVersion = CURRENT_SCRUB_PREVIEW_DEFAULT_VERSION,
+            ) to true
+        }
+        return parsed to false
+    }
+
+    private fun persist(value: WatchPartyPlayerExtrasState) {
         runCatching {
             StreamLinkCacheStorage.saveEntry(
                 STORAGE_KEY,
-                json.encodeToString(WatchPartyPlayerExtrasState.serializer(), _state.value),
+                json.encodeToString(WatchPartyPlayerExtrasState.serializer(), value),
             )
         }
     }
@@ -60,9 +82,11 @@ object WatchPartyPlayerExtras {
         if (loaded) return
         loaded = true
         val raw = runCatching { StreamLinkCacheStorage.loadEntry(STORAGE_KEY) }.getOrNull() ?: return
-        runCatching { json.decodeFromString(WatchPartyPlayerExtrasState.serializer(), raw) }
-            .getOrNull()
-            ?.let { _state.value = it }
+        val (migratedState, didMigrate) = decodeAndMigrate(raw)
+        _state.value = migratedState
+        if (didMigrate) {
+            persist(migratedState)
+        }
     }
 }
 

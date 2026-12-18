@@ -44,35 +44,86 @@
 .wp-scrub-preview {
   position: fixed;
   z-index: 55;
-  width: 192px;
+  width: 224px;
   pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 .wp-scrub-preview[hidden] {
   display: none;
 }
-.wp-scrub-preview img {
-  width: 192px;
+.wp-scrub-preview-frame {
+  position: relative;
+  width: 224px;
   aspect-ratio: 16 / 9;
-  object-fit: cover;
   border-radius: 10px;
-  background: rgba(0, 0, 0, 0.6);
-  border: 2px solid rgba(255, 255, 255, 0.85);
-  display: none;
+  overflow: hidden;
+  background: rgba(16, 18, 24, 0.92);
+  border: 2px solid rgba(255, 255, 255, 0.88);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+}
+.wp-scrub-preview-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    rgba(255, 255, 255, 0.03) 20%,
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0.03) 80%
+  );
+  background-size: 220% 100%;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+.wp-scrub-preview.loading .wp-scrub-preview-frame::after {
+  opacity: 1;
+  animation: wp-scrub-shimmer 1.1s linear infinite;
+}
+.wp-scrub-preview.has-image.loading .wp-scrub-preview-frame::after {
+  opacity: 0.45;
+}
+@keyframes wp-scrub-shimmer {
+  0% { background-position: 180% 0; }
+  100% { background-position: -40% 0; }
+}
+.wp-scrub-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transition: opacity 110ms ease-out;
 }
 .wp-scrub-preview.has-image img {
-  display: block;
+  opacity: 1;
 }
-.wp-scrub-preview span {
+.wp-scrub-preview-chapter {
+  max-width: 224px;
   padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.78);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wp-scrub-preview-chapter[hidden] {
+  display: none;
+}
+.wp-scrub-preview-time {
+  padding: 3px 9px;
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.7);
+  background: rgba(0, 0, 0, 0.84);
   color: #fff;
   font-size: 13px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 .wp-friend-card {
   position: fixed;

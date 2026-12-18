@@ -8,8 +8,8 @@
     <string name="wp_title_language_english">Sources: English</string>
     <string name="wp_title_language_both">Sources: German &amp; English</string>
     <string name="wp_extras_section">WatchParty extras</string>
-    <string name="wp_scrub_preview">Preview image when scrubbing</string>
-    <string name="wp_scrub_preview_description">Shows a small picture above the timeline while you scrub (files and HLS with a known length).</string>
+    <string name="wp_scrub_preview">Timeline preview thumbnail</string>
+    <string name="wp_scrub_preview_description">Shows a small preview picture above the progress bar when hovering or scrubbing, like Netflix or YouTube.</string>
     <string name="wp_night_mode">Night mode</string>
     <string name="wp_night_mode_description">Quiet speech louder, explosions softer.</string>
     <string name="wp_volume_boost">Volume up to 200 %</string>
