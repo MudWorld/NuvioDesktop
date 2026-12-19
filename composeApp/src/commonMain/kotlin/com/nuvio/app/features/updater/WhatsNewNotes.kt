@@ -15,11 +15,13 @@ internal object WhatsNewNotes {
                 "Abstimmungen gehen jetzt auch im Player: Der Gastgeber wählt die Titel aus, alle am PC stimmen direkt dort ab.",
                 "Downloads sind schneller: Eine langsame Leitung bremst nicht mehr den ganzen Download.",
                 "Es laden jetzt bis zu zwei Downloads gleichzeitig.",
+                "Der Knopf „Intro überspringen“ ist flacher und sieht jetzt aus wie am Fernseher.",
             ),
             fixed = listOf(
                 "Erlaubt eine Quelle nur wenige Verbindungen, bricht der Download nicht mehr ab.",
                 "Nach einer Pause geht ein Download dort weiter, wo er aufgehört hat.",
                 "Downloads von VOE haben jetzt auch Ton. Bisher wurde dort nur das Bild geladen.",
+                "In der Download-Liste verdeckt der Freunde-Knopf nicht mehr den Löschen-Knopf.",
             ),
         ),
         PatchNotes(

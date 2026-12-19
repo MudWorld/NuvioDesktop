@@ -599,20 +599,36 @@ button:disabled {
   left: var(--hp);
   bottom: calc(var(--overlay-bottom) + var(--skip-prompt-lift, 0px) + env(safe-area-inset-bottom));
   z-index: 7;
+  /* same chip as on Android TV (SkipIntroButton.kt) */
   min-width: max-content;
+  height: 38px;
+  padding: 0;
   display: flex;
-  flex-direction: column;
+  align-items: center;
   overflow: hidden;
-  border-radius: 16px;
-  background: rgba(30, 30, 30, .85);
-  color: var(--theme-control-foreground);
+  border: 1px solid rgba(255, 255, 255, .22);
+  border-radius: 10px;
+  background: rgba(28, 28, 32, .85);
+  color: #fff;
+  cursor: pointer;
   opacity: 0;
   pointer-events: none;
   transform: scale(.8);
   transform-origin: left bottom;
   transition:
     opacity 300ms ease,
-    transform 300ms var(--ease-out);
+    transform 300ms var(--ease-out),
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.skip-prompt:hover,
+.skip-prompt:focus-visible {
+  border-color: #fff;
+  background: rgba(255, 255, 255, .98);
+  color: #141417;
+  outline: none;
 }
 
 .skip-prompt.visible {
@@ -625,35 +641,48 @@ button:disabled {
   transition:
     opacity 300ms ease,
     transform 300ms var(--ease-out),
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
     bottom var(--motion-panel) var(--ease-out);
 }
 
 .skip-prompt-row {
   display: flex;
   align-items: center;
-  padding: 12px 18px;
+  padding: 0 14px;
 }
 
 .skip-prompt svg {
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   flex: 0 0 auto;
 }
 
 .skip-prompt-label {
   padding-left: 8px;
-  font-size: 14px;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
 }
 
+/* time left, inside the chip at its bottom edge */
 .skip-progress-track {
+  position: absolute;
+  right: 8px;
+  bottom: 0;
+  left: 8px;
   display: none;
-  width: 100%;
-  height: 3px;
+  height: 2px;
   overflow: hidden;
-  border-radius: 0 0 16px 16px;
-  background: var(--theme-timeline-track);
+  border-radius: 1px;
+  background: rgba(255, 255, 255, .18);
+}
+
+.skip-prompt:hover .skip-progress-track,
+.skip-prompt:focus-visible .skip-progress-track {
+  background: rgba(20, 20, 23, .14);
 }
 
 .skip-prompt.show-progress .skip-progress-track {
@@ -661,9 +690,15 @@ button:disabled {
 }
 
 .skip-progress-fill {
-  width: 0%;
+  display: block;
+  width: 100%;
   height: 100%;
-  background: var(--theme-accent-gradient, var(--theme-timeline-fill));
+  background: rgba(255, 255, 255, .78);
+}
+
+.skip-prompt:hover .skip-progress-fill,
+.skip-prompt:focus-visible .skip-progress-fill {
+  background: var(--theme-accent-gradient, #141417);
 }
 
 .next-episode-card {

@@ -816,6 +816,8 @@
     <string name="player_skip_intro">Intro überspringen</string>
     <string name="player_skip_outro">Outro überspringen</string>
     <string name="player_skip_recap">Rückblick überspringen</string>
+    <string name="player_skip_movie_credits">Abspann überspringen</string>
+    <string name="player_skip_to_post_credits">Zur Abspannszene</string>
     <string name="compose_player_no_subtitles_found">Keine Untertitel gefunden</string>
     <string name="lang_afrikaans">Afrikaans</string>
     <string name="lang_albanian">Albanisch</string>
