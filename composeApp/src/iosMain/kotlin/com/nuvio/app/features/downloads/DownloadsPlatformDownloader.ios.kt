@@ -686,123 +686,25 @@ private fun String.toLocalPath(): String? {
     return value.takeIf { it.isNotBlank() }
 }
 
-private class RangesUnsupportedOnUrlException : IllegalStateException("Server liefert keine Teilstücke")
-private class RefusalException(val statusCode: Int, val retryAfterSeconds: Int) : IllegalStateException("HTTP $statusCode")
+private typealias RefusalException = RangeRefusalException
 
-private class IosRangeCoordinator(
-    private val requestUrl: String,
+private class IosNsCoordinatorLock : RangeCoordinatorLock {
+    private val nsLock = NSLock()
+    override fun lock() = nsLock.lock()
+    override fun unlock() = nsLock.unlock()
+}
+
+private fun createIosRangeCoordinator(
+    requestUrl: String,
     initialRanges: List<DownloadByteRange>,
     initiallyCompletedCount: Int,
-) {
-    private val lock = NSLock()
-    private val queue = ArrayDeque<DownloadByteRange>(initialRanges)
-    private var partsDelivered = initiallyCompletedCount > 0
-    private var runningWorkers = 0
-    private var connectionLimit = currentHostConcurrencyLimit(requestUrl)
-    private var refusedRounds = 0
-    private var waitUntilSec = 0.0
-    private var fatalError: Throwable? = null
-
-    fun registerWorker(): Boolean {
-        lock.lock()
-        try {
-            if (fatalError != null || queue.isEmpty()) return false
-            if (runningWorkers >= connectionLimit) return false
-            runningWorkers += 1
-            return true
-        } finally {
-            lock.unlock()
-        }
-    }
-
-    fun unregisterWorker() {
-        lock.lock()
-        runningWorkers = (runningWorkers - 1).coerceAtLeast(0)
-        lock.unlock()
-    }
-
-    suspend fun takeNextOrWait(): DownloadByteRange? {
-        while (true) {
-            var sleepMs = 0L
-            lock.lock()
-            try {
-                fatalError?.let { throw it }
-                if (queue.isEmpty()) {
-                    // Decrement under the same lock so another worker handling a refusal cannot
-                    // treat this exiting worker as still active and retire while re-queueing a block.
-                    runningWorkers = (runningWorkers - 1).coerceAtLeast(0)
-                    return null
-                }
-                val nowSec = NSDate().timeIntervalSince1970
-                if (nowSec < waitUntilSec) {
-                    sleepMs = (((waitUntilSec - nowSec) * 1000.0).toLong()).coerceIn(50L, 60_000L)
-                } else {
-                    return queue.removeFirst()
-                }
-            } finally {
-                lock.unlock()
-            }
-            delay(sleepMs)
-        }
-    }
-
-    fun markSuccess() {
-        lock.lock()
-        partsDelivered = true
-        refusedRounds = 0
-        lock.unlock()
-    }
-
-    /**
-     * Returns true if this extra worker should retire while surviving workers continue at lower concurrency,
-     * false if this worker should wait through the shared exponential backoff and retry.
-     */
-    fun noteRefusalAndShouldRetire(
-        block: DownloadByteRange,
-        statusCode: Int,
-        retryAfterSeconds: Int,
-    ): Boolean {
-        lock.lock()
-        try {
-            queue.addFirst(block)
-            if ((statusCode == 200 || statusCode == 416) && !partsDelivered) {
-                val err = RangesUnsupportedOnUrlException()
-                fatalError = err
-                queue.clear()
-                throw err
-            }
-
-            val othersRunning = (runningWorkers - 1).coerceAtLeast(0)
-            val hostCap = currentHostConcurrencyLimit(requestUrl)
-            connectionLimit = minOf(connectionLimit, hostCap, maxOf(1, othersRunning)).coerceAtLeast(1)
-
-            if (othersRunning > 0 && runningWorkers > connectionLimit) {
-                runningWorkers -= 1
-                return true
-            }
-
-            val nowSec = NSDate().timeIntervalSince1970
-            if (nowSec >= waitUntilSec) {
-                refusedRounds += 1
-                val maxRounds = if (shouldDowngradeRangeConcurrency(statusCode)) 6 else 3
-                if (refusedRounds >= maxRounds) {
-                    val err = IllegalStateException("HTTP $statusCode nach $refusedRounds Versuchen")
-                    fatalError = err
-                    queue.clear()
-                    throw err
-                }
-                val shift = (refusedRounds - 1).coerceIn(0, 4)
-                val basePauseMs = 1_000L shl shift
-                val retryAfterMs = retryAfterSeconds.coerceIn(0, 60).toLong() * 1_000L
-                val pauseMs = maxOf(basePauseMs, retryAfterMs)
-                waitUntilSec = nowSec + (pauseMs / 1000.0)
-            }
-            return false
-        } finally {
-            lock.unlock()
-        }
-    }
-}
+): RangeWorkCoordinator = RangeWorkCoordinator(
+    lock = IosNsCoordinatorLock(),
+    hostConcurrencyLimit = { currentHostConcurrencyLimit(requestUrl) },
+    nowSeconds = { NSDate().timeIntervalSince1970 },
+    initialRanges = initialRanges,
+    initiallyCompletedCount = initiallyCompletedCount,
+)
 
 @OptIn(ExperimentalForeignApi::class)
 private suspend fun probeByteRangeSupportIos(
@@ -994,7 +896,7 @@ private suspend fun downloadMp4MultiRangeIos(
     }
     reportCombinedProgress(force = true)
 
-    val coordinator = IosRangeCoordinator(
+    val coordinator = createIosRangeCoordinator(
         requestUrl = request.sourceUrl,
         initialRanges = pendingRanges,
         initiallyCompletedCount = completedAlready,
