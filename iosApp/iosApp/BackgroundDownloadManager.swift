@@ -4,15 +4,18 @@ import UIKit
 
 private struct BgTaskMeta: Codable {
     let id: String
-    let dest: String
+    let relDest: String
     let expected: Int64
+    let launchId: String
 }
 
 private final class ActiveBgEntry {
     let meta: BgTaskMeta
     let task: URLSessionDownloadTask
     let callback: IosBackgroundTransferCallback
+    let createdAt: Date = Date()
     var lastProgressAt: Date = Date()
+    var hasReceivedBytes: Bool = false
     var lastNotifiedAt: Date = .distantPast
     var lastNotifiedBytes: Int64 = -1
     var stalled: Bool = false
@@ -26,12 +29,20 @@ private final class ActiveBgEntry {
 }
 
 /// Runs MP4 block transfers through Apple's background URLSession daemon (nsurlsessiond) so downloads
-/// keep progressing even when the iPhone/iPad screen is locked, while applying an 8s stall reset in foreground.
+/// keep progressing even when the iPhone/iPad screen is locked:
+/// - Cancels any orphaned tasks from previous app launches at startup via `getAllTasks` (Point 3)
+/// - Resolves container-independent relative paths under `Documents/nuvio_downloads` (Point 3)
+/// - Applies the 8s stall reset ONLY after the first byte arrived, allowing up to 45s queue time (Point 1)
+/// - Forwards HTTP status + `Retry-After` headers for cooperative exponential backoff (Point 2)
 final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLSessionDownloadDelegate {
     static let shared = BackgroundDownloadManager()
     static let sessionIdentifier = "space.mudworld.watchparty.bgdownloads"
+    private static let currentLaunchId = UUID().uuidString
+    private static let queueWaitDeadlineSeconds: TimeInterval = 45.0
+    private static let stallTimeoutAfterFirstByteSeconds: TimeInterval = 8.0
 
     private let lock = NSLock()
+    private let startupCleanupGroup = DispatchGroup()
     private var entriesByTaskId: [Int: ActiveBgEntry] = [:]
     private var taskIdByTransferId: [String: Int] = [:]
     private var pendingBackgroundCompletionHandlers: [() -> Void] = []
@@ -43,7 +54,7 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
         let config = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         config.isDiscretionary = false
         config.sessionSendsLaunchEvents = true
-        config.httpMaximumConnectionsPerHost = 8
+        config.httpMaximumConnectionsPerHost = 16
         config.timeoutIntervalForRequest = 45
         config.timeoutIntervalForResource = 24 * 60 * 60
         config.allowsCellularAccess = true
@@ -67,7 +78,21 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
         if alreadyInstalled { return }
 
         BackgroundDownloadBridge.shared.host = self
-        _ = self.session
+        let activeSession = self.session
+
+        // Cancel orphaned nsurlsessiond tasks from previous app launches before new transfers start.
+        startupCleanupGroup.enter()
+        activeSession.getAllTasks { [weak self] tasks in
+            defer { self?.startupCleanupGroup.leave() }
+            for task in tasks {
+                let meta: BgTaskMeta? = task.taskDescription?.data(using: .utf8).flatMap {
+                    try? JSONDecoder().decode(BgTaskMeta.self, from: $0)
+                }
+                if meta?.launchId != Self.currentLaunchId {
+                    task.cancel()
+                }
+            }
+        }
 
         let center = NotificationCenter.default
         center.addObserver(
@@ -125,7 +150,14 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
         lock.lock()
         if !isAppInBackground {
             for entry in entriesByTaskId.values {
-                if !entry.stalled && !entry.finishedWithOutcome && now.timeIntervalSince(entry.lastProgressAt) >= 8.0 {
+                if entry.stalled || entry.finishedWithOutcome { continue }
+                let timedOut: Bool
+                if entry.hasReceivedBytes {
+                    timedOut = now.timeIntervalSince(entry.lastProgressAt) >= Self.stallTimeoutAfterFirstByteSeconds
+                } else {
+                    timedOut = now.timeIntervalSince(entry.createdAt) >= Self.queueWaitDeadlineSeconds
+                }
+                if timedOut {
                     entry.stalled = true
                     tasksToCancel.append(entry)
                 }
@@ -138,19 +170,41 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
         }
     }
 
+    private func resolveDestinationURL(relativePath: String) -> URL? {
+        let cleaned = relativePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !cleaned.isEmpty, !cleaned.split(separator: "/").contains("..") else {
+            return nil
+        }
+        let root = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent("Documents", isDirectory: true)
+            .appendingPathComponent("nuvio_downloads", isDirectory: true)
+        return root.appendingPathComponent(cleaned)
+    }
+
+    private func parseRetryAfterSeconds(from task: URLSessionTask) -> Int32 {
+        guard let http = task.response as? HTTPURLResponse,
+              let raw = http.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let parsed = Int32(raw) else {
+            return -1
+        }
+        return max(0, parsed)
+    }
+
     // MARK: - IosBackgroundTransferHost
 
     func startTransfer(
         transferId: String,
         url: String,
         headersJson: String,
-        destinationPath: String,
+        relativeDestinationPath: String,
         expectedBytes: Int64,
         callback: IosBackgroundTransferCallback
     ) {
         install()
-        guard let nsUrl = URL(string: url) else {
-            callback.onComplete(success: false, statusCode: 0, errorMessage: "Ungültige Download-URL")
+        _ = startupCleanupGroup.wait(timeout: .now() + 2.0)
+
+        guard let nsUrl = URL(string: url), resolveDestinationURL(relativePath: relativeDestinationPath) != nil else {
+            callback.onComplete(success: false, statusCode: 0, retryAfterSeconds: -1, errorMessage: "Ungültiger Download-Pfad oder URL")
             return
         }
 
@@ -169,7 +223,12 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
             }
         }
 
-        let meta = BgTaskMeta(id: transferId, dest: destinationPath, expected: expectedBytes)
+        let meta = BgTaskMeta(
+            id: transferId,
+            relDest: relativeDestinationPath,
+            expected: expectedBytes,
+            launchId: Self.currentLaunchId
+        )
         let task = session.downloadTask(with: request)
         if let metaData = try? JSONEncoder().encode(meta),
            let metaString = String(data: metaData, encoding: .utf8) {
@@ -214,6 +273,9 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
             return
         }
         let now = Date()
+        if totalBytesWritten > 0 {
+            entry.hasReceivedBytes = true
+        }
         entry.lastProgressAt = now
         let shouldReport = entry.lastNotifiedBytes < 0 ||
             (now.timeIntervalSince(entry.lastNotifiedAt) >= 0.35 &&
@@ -234,17 +296,30 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
         didFinishDownloadingTo location: URL
     ) {
         let httpStatus = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 200
-        let decodedMeta: BgTaskMeta? = {
+        let retryAfter = parseRetryAfterSeconds(from: downloadTask)
+        let metaFromMemory: BgTaskMeta? = {
             lock.lock()
             let existing = entriesByTaskId[downloadTask.taskIdentifier]?.meta
             lock.unlock()
-            if let existing { return existing }
+            return existing
+        }()
+        let decodedMeta: BgTaskMeta? = metaFromMemory ?? {
             guard let desc = downloadTask.taskDescription?.data(using: .utf8) else { return nil }
             return try? JSONDecoder().decode(BgTaskMeta.self, from: desc)
         }()
 
-        guard let meta = decodedMeta else {
+        // Reject orphaned tasks from previous launches so old downloads never overwrite new files.
+        guard let meta = decodedMeta,
+              meta.launchId == Self.currentLaunchId,
+              let destURL = resolveDestinationURL(relativePath: meta.relDest) else {
             try? FileManager.default.removeItem(at: location)
+            finishEntry(
+                taskId: downloadTask.taskIdentifier,
+                success: false,
+                statusCode: httpStatus,
+                retryAfterSeconds: retryAfter,
+                errorMessage: nil
+            )
             return
         }
 
@@ -254,12 +329,12 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
                 taskId: downloadTask.taskIdentifier,
                 success: false,
                 statusCode: httpStatus,
+                retryAfterSeconds: retryAfter,
                 errorMessage: "HTTP \(httpStatus)"
             )
             return
         }
 
-        let destURL = URL(fileURLWithPath: meta.dest)
         do {
             try FileManager.default.createDirectory(
                 at: destURL.deletingLastPathComponent(),
@@ -279,6 +354,7 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
                         taskId: downloadTask.taskIdentifier,
                         success: false,
                         statusCode: httpStatus,
+                        retryAfterSeconds: retryAfter,
                         errorMessage: "Unvollständiges Teilstück (\(movedSize)/\(meta.expected))"
                     )
                     return
@@ -289,6 +365,7 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
                 taskId: downloadTask.taskIdentifier,
                 success: true,
                 statusCode: httpStatus,
+                retryAfterSeconds: retryAfter,
                 errorMessage: nil
             )
         } catch {
@@ -297,6 +374,7 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
                 taskId: downloadTask.taskIdentifier,
                 success: false,
                 statusCode: httpStatus,
+                retryAfterSeconds: retryAfter,
                 errorMessage: error.localizedDescription
             )
         }
@@ -323,20 +401,22 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
         if alreadyHandled { return }
 
         let httpStatus = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+        let retryAfter = parseRetryAfterSeconds(from: task)
         if let error {
             let nsErr = error as NSError
             if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled && !wasStalled {
-                entry.callback.onComplete(success: false, statusCode: Int32(httpStatus), errorMessage: nil)
+                entry.callback.onComplete(success: false, statusCode: Int32(httpStatus), retryAfterSeconds: retryAfter, errorMessage: nil)
                 return
             }
             let msg = wasStalled ? "Verbindung hing 8s ohne Daten" : error.localizedDescription
             entry.callback.onComplete(
                 success: false,
                 statusCode: Int32(wasStalled ? 408 : httpStatus),
+                retryAfterSeconds: retryAfter,
                 errorMessage: msg
             )
         } else {
-            entry.callback.onComplete(success: false, statusCode: Int32(httpStatus), errorMessage: "Download ohne Ergebnis beendet")
+            entry.callback.onComplete(success: false, statusCode: Int32(httpStatus), retryAfterSeconds: retryAfter, errorMessage: "Download ohne Ergebnis beendet")
         }
     }
 
@@ -351,7 +431,7 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
         }
     }
 
-    private func finishEntry(taskId: Int, success: Bool, statusCode: Int, errorMessage: String?) {
+    private func finishEntry(taskId: Int, success: Bool, statusCode: Int, retryAfterSeconds: Int32, errorMessage: String?) {
         lock.lock()
         guard let entry = entriesByTaskId.removeValue(forKey: taskId) else {
             lock.unlock()
@@ -368,6 +448,7 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
         entry.callback.onComplete(
             success: success,
             statusCode: Int32(statusCode),
+            retryAfterSeconds: retryAfterSeconds,
             errorMessage: errorMessage
         )
     }
