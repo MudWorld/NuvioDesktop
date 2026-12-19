@@ -6,7 +6,7 @@ package com.nuvio.app.features.downloads
  */
 interface IosBackgroundTransferCallback {
     fun onProgress(bytesWritten: Long)
-    fun onComplete(success: Boolean, statusCode: Int, errorMessage: String?)
+    fun onComplete(success: Boolean, statusCode: Int, retryAfterSeconds: Int, errorMessage: String?)
 }
 
 interface IosBackgroundTransferHost {
@@ -14,7 +14,7 @@ interface IosBackgroundTransferHost {
         transferId: String,
         url: String,
         headersJson: String,
-        destinationPath: String,
+        relativeDestinationPath: String,
         expectedBytes: Long,
         callback: IosBackgroundTransferCallback,
     )
