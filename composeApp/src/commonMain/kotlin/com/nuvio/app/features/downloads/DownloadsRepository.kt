@@ -278,12 +278,24 @@ object DownloadsRepository {
                     val mp4Candidates = ranked.filter {
                         selector.format(it) != com.nuvio.app.features.streams.SmartStreamSelector.Format.HLS
                     }
+                    val hlsCandidates = ranked.filter {
+                        selector.format(it) == com.nuvio.app.features.streams.SmartStreamSelector.Format.HLS
+                    }
                     if (mp4Candidates.isNotEmpty()) {
+                        val mp4Choice = DownloadSpeedTest.pickFastestMeasured(mp4Candidates)
+                        if (shouldCompareWithHls(mp4Choice.bytesPerSecond, hlsCandidates.isNotEmpty())) {
+                            val hlsChoice = DownloadSpeedTest.pickFastestMeasured(hlsCandidates.take(2))
+                            val chosen = chooseFastestBetweenMp4AndHls(mp4Choice, hlsChoice)
+                            if (chosen != null && chosen.stream == hlsChoice.stream) {
+                                lastDownloadCandidates = hlsCandidates + mp4Candidates
+                                return chosen.stream
+                            }
+                        }
                         lastDownloadCandidates = mp4Candidates
-                        return DownloadSpeedTest.pickFastest(mp4Candidates)
+                        return mp4Choice.stream
                     }
                     lastDownloadCandidates = ranked
-                    return ranked.first()
+                    return DownloadSpeedTest.pickFastest(hlsCandidates.ifEmpty { ranked })
                 }
                 if (!loading && attempt > 10) return null
                 if (_resolving.value.none { it.value == request }) return null
@@ -570,8 +582,8 @@ object DownloadsRepository {
     fun hasRunningDownload(): Boolean = _uiState.value.items.any { it.status == DownloadStatus.Downloading }
 
     /**
-     * WatchParty: starts the next queued download when none is running (oldest first). Called after every
-     * change, on app start and when the app comes back to the foreground.
+     * WatchParty: starts up to [DOWNLOAD_QUEUE_CONCURRENCY] queued downloads at a time (oldest first).
+     * Called after every change, on app start and when the app comes back to the foreground.
      */
     private var pumping = false
 
@@ -582,12 +594,19 @@ object DownloadsRepository {
             val items = _uiState.value.items
             val running = items.filter { it.status == DownloadStatus.Downloading }
             running.filter { it.id !in activeHandles }.forEach { startDownload(it) }
-            if (running.isNotEmpty()) return
-            val next = items.filter { it.status == DownloadStatus.Queued }.minByOrNull { it.createdAtEpochMs } ?: return
-            val started = next.copy(status = DownloadStatus.Downloading, updatedAtEpochMs = DownloadsClock.nowEpochMs())
-            replaceItem(started)
-            persist()
-            startDownload(started)
+            var runningCount = running.size
+            if (runningCount >= DOWNLOAD_QUEUE_CONCURRENCY) return
+            val queued = items
+                .filter { it.status == DownloadStatus.Queued }
+                .sortedBy { it.createdAtEpochMs }
+            for (next in queued) {
+                if (runningCount >= DOWNLOAD_QUEUE_CONCURRENCY) break
+                val started = next.copy(status = DownloadStatus.Downloading, updatedAtEpochMs = DownloadsClock.nowEpochMs())
+                replaceItem(started)
+                persist()
+                startDownload(started)
+                runningCount += 1
+            }
         } finally {
             pumping = false
         }
