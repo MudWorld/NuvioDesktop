@@ -269,6 +269,10 @@ internal class PlayerScreenRuntime(
     var partyChatVisible by mutableStateOf(false)
     var playerPartyModalOpen by mutableStateOf(false)
     var playerFriendChatUserId by mutableStateOf<String?>(null)
+    var playerFriendTogetherUserId by mutableStateOf<String?>(null)
+    var playerTogetherProfile by mutableStateOf<com.nuvio.app.features.friends.FriendProfile?>(null)
+    var playerTogetherShared by mutableStateOf<List<com.nuvio.app.features.friends.SharedTitle>>(emptyList())
+    var playerPollPickerOpen by mutableStateOf(false)
     val isPanelOpen: Boolean
         get() = showAudioModal || showSubtitleModal || showVideoSettingsModal || showStreamInfo ||
             showPartyPanel || showSourcesPanel || showEpisodesPanel || showSubmitIntroModal

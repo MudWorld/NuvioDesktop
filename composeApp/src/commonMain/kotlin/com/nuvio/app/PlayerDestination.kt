@@ -8,6 +8,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.features.friends.FriendMedia
 import com.nuvio.app.features.party.PartyMedia
 import com.nuvio.app.features.player.ExternalPlayerIntentResult
 import com.nuvio.app.features.player.ExternalPlayerPlatform
@@ -30,6 +31,7 @@ internal fun PlayerDestination(
     openExternalStreamUrl: (String) -> Boolean,
     onSystemBackHandlerChanged: (PlayerRoute, (() -> Unit)?) -> Unit,
     onOpenPartyMedia: (PartyMedia) -> Unit,
+    onOpenFriendMedia: (FriendMedia) -> Unit,
 ) {
     val popBack = rememberGuardedPopBackStack(
         navController = navController,
@@ -161,6 +163,7 @@ internal fun PlayerDestination(
             openExternalStreamUrl(url)
         },
         onOpenPartyMedia = onOpenPartyMedia,
+        onOpenFriendMedia = onOpenFriendMedia,
         modifier = Modifier.fillMaxSize(),
     )
 }

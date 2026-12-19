@@ -38,6 +38,40 @@ data class PlayerControlPartyState(
     val pictures: Boolean = false,
     val picture: String = "",
     val pictureTitle: String = "",
+    val poll: PlayerControlPoll = PlayerControlPoll(),
+    /** Titles for a new poll, only while the host picks them. */
+    val pollTitles: List<PlayerControlTitle> = emptyList(),
+)
+
+/** "What do we watch?", without an id there is no poll. */
+@Serializable
+data class PlayerControlPoll(
+    val id: String = "",
+    val votedLabel: String = "",
+    val voted: Boolean = false,
+    val openLabel: String = "",
+    val hasLeader: Boolean = false,
+    val options: List<PlayerControlTitle> = emptyList(),
+)
+
+@Serializable
+data class PlayerControlTitle(
+    val key: String = "",
+    val title: String = "",
+    val picture: String = "",
+    val detail: String = "",
+    val selected: Boolean = false,
+)
+
+/** What two friends have in common. */
+@Serializable
+data class PlayerControlTogether(
+    val userId: String = "",
+    val time: String = "",
+    val titles: List<String> = emptyList(),
+    val shared: List<PlayerControlTitle> = emptyList(),
+    val forBoth: List<PlayerControlTitle> = emptyList(),
+    val forBothNote: String = "",
 )
 
 @Serializable
@@ -52,6 +86,7 @@ data class PlayerControlFriendsState(
     val activeChatFriendId: String = "",
     val chatHasOlder: Boolean = false,
     val chatMessages: List<PlayerControlFriendChatMessage> = emptyList(),
+    val together: PlayerControlTogether = PlayerControlTogether(),
     val labels: Map<String, String> = emptyMap(),
 )
 
@@ -96,6 +131,11 @@ data class PlayerControlFriend(
     val picture: String = "",
     val cardText: String = "",
     val partyLabel: String = "",
+    val inviteLabel: String = "",
+    val canInviteToParty: Boolean = false,
+    val openLabel: String = "",
+    val muted: Boolean = false,
+    val removeMessage: String = "",
 )
 
 @Serializable

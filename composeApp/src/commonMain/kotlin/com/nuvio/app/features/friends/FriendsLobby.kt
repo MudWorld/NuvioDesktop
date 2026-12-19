@@ -51,7 +51,9 @@ import com.nuvio.app.core.ui.DialogSurface
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.home.HomeRepository
+import com.nuvio.app.features.home.HomeUiState
 import com.nuvio.app.features.library.LibraryRepository
+import com.nuvio.app.features.library.LibraryUiState
 import com.nuvio.app.features.library.toMetaPreview
 import com.nuvio.app.features.party.ActiveParty
 import com.nuvio.app.features.party.OpenSeat
@@ -339,11 +341,7 @@ private fun PollPicker(onDismiss: () -> Unit, onStart: (List<PartyMedia>) -> Uni
     val home by HomeRepository.uiState.collectAsStateWithLifecycle()
     val friends by FriendsRepository.home.collectAsStateWithLifecycle()
     val titles = remember(library.items, home.sections, friends) {
-        pollCandidates(
-            library = library.items.map { it.toMetaPreview().toFriendMedia() },
-            friends = (friends.recommended + friends.watchlists).map { it.media },
-            home = home.sections.flatMap { section -> section.items.map { it.toFriendMedia() } },
-        )
+        pollTitles(library, friends, home)
     }
     DialogSurface(
         onDismissRequest = onDismiss,
@@ -414,6 +412,17 @@ internal fun PollPickerContent(
         }
     }
 }
+
+/** Everything the host can put to the vote. */
+internal fun pollTitles(
+    library: LibraryUiState = LibraryRepository.uiState.value,
+    friends: FriendsHome = FriendsRepository.home.value,
+    home: HomeUiState = HomeRepository.uiState.value,
+): List<FriendMedia> = pollCandidates(
+    library = library.items.map { it.toMetaPreview().toFriendMedia() },
+    friends = (friends.recommended + friends.watchlists).map { it.media },
+    home = home.sections.flatMap { section -> section.items.map { it.toFriendMedia() } },
+)
 
 /** Own titles first, every title once, whole films and series only. */
 internal fun pollCandidates(

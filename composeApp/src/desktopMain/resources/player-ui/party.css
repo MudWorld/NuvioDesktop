@@ -1710,3 +1710,196 @@ button.picture-card:focus-visible {
   font-size: 12px;
   line-height: 16px;
 }
+
+/* WatchParty: poll, right click menu and "together" in the player */
+.poll-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.poll-title {
+  color: var(--theme-text-primary);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.poll-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.poll-tile {
+  position: relative;
+  aspect-ratio: .72;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--theme-surface-card);
+  text-align: left;
+}
+
+.poll-tile img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.poll-tile.selected::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--theme-accent);
+  border-radius: 12px;
+}
+
+.poll-tile:focus-visible,
+.friend-menu-item:focus-visible,
+.poll-filter:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: -2px;
+}
+
+.poll-tile-strip {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  background: rgba(0, 0, 0, .68);
+}
+
+.poll-tile-title,
+.poll-tile-detail {
+  color: #fff;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.poll-tile-detail {
+  color: rgba(255, 255, 255, .78);
+  font-weight: 400;
+}
+
+.poll-actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+}
+
+.poll-actions .party-button:first-child {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.poll-actions .party-button:last-child {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.poll-picker {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.poll-filter {
+  flex: 0 0 auto;
+  height: 40px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 12px;
+  background: var(--theme-surface-card);
+  color: var(--theme-text-primary);
+  font: inherit;
+  font-size: 14px;
+}
+
+.poll-picker-list,
+.friend-together {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin-right: -12px;
+  padding-right: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, .3) transparent;
+}
+
+.friend-menu {
+  position: absolute;
+  z-index: 2;
+  min-width: 220px;
+  max-width: 320px;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--theme-border-default);
+  border-radius: 16px;
+  background: var(--theme-surface-elevated);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .45);
+}
+
+.friend-menu-item {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: var(--theme-text-primary);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.friend-menu-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, .08);
+}
+
+.friend-menu-item:disabled {
+  color: var(--theme-text-muted);
+  opacity: .6;
+}
+
+.party-friend-tabs {
+  margin: 0 0 12px;
+}
+
+.friend-together-section + .friend-together-section {
+  margin-top: 16px;
+}
+
+.friend-together-section > .friend-sub,
+.friend-together-section > .party-note,
+.friend-together-time {
+  padding: 0 4px;
+}
+
+.friend-together-time {
+  color: var(--theme-text-primary);
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+}
+
+.friend-together-picture {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 52px;
+  border-radius: 6px;
+  object-fit: cover;
+}

@@ -518,7 +518,7 @@ private fun TogetherContent(friend: Friend, onOpenMedia: (FriendMedia) -> Unit) 
 }
 
 @Composable
-private fun watchTime(minutes: Int): String =
+internal fun watchTime(minutes: Int): String =
     if (minutes < 60) {
         stringResource(Res.string.friends_minutes, minutes)
     } else {

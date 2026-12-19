@@ -2,14 +2,22 @@ package com.nuvio.app.features.player
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.network.ServerConfigurationRepository
 import com.nuvio.app.core.format.formatLocalTime
+import com.nuvio.app.features.friends.Friend
+import com.nuvio.app.features.friends.FriendMedia
 import com.nuvio.app.features.friends.FriendsLook
+import com.nuvio.app.features.friends.openableMedia
+import com.nuvio.app.features.friends.pollTitles
+import com.nuvio.app.features.friends.toPollMedia
+import com.nuvio.app.features.friends.watchTime
 import com.nuvio.app.features.friends.FriendsSettings
 import com.nuvio.app.features.friends.friendCardText
 import com.nuvio.app.features.friends.toFriendMedia
@@ -23,9 +31,11 @@ import com.nuvio.app.features.friends.label
 import com.nuvio.app.features.friends.messageRes
 import com.nuvio.app.features.friends.momentText
 import com.nuvio.app.features.friends.rememberServerNow
+import com.nuvio.app.features.party.ActiveParty
 import com.nuvio.app.features.party.PartyChat
 import com.nuvio.app.features.party.PartyChatStatus
 import com.nuvio.app.features.party.PartyMember
+import com.nuvio.app.features.party.PartyPoll
 import com.nuvio.app.features.party.PartyRepository
 import com.nuvio.app.features.party.partyChatRows
 import com.nuvio.app.features.party.behindMs
@@ -35,6 +45,7 @@ import com.nuvio.app.features.party.partyInviteLink
 import com.nuvio.app.features.party.presenceState
 import com.nuvio.app.features.party.rememberProfileAvatar
 import com.nuvio.app.features.party.statusRes
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
@@ -96,6 +107,9 @@ internal fun PlayerScreenRuntime.rememberPartyControlsState(): PlayerControlPart
         friends = friendsControlState,
     )
     val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
+    val poll by PartyRepository.poll.collectAsStateWithLifecycle()
+    val picking = playerPollPickerOpen && playerPartyModalOpen && party?.isHost == true && poll == null
+    val pollTitles = remember(picking) { if (picking) pollTitles().map { it.toControlTitle() } else emptyList() }
     if (party == null) return base
 
     val playerMedia = currentPartyMedia()
@@ -164,6 +178,8 @@ internal fun PlayerScreenRuntime.rememberPartyControlsState(): PlayerControlPart
         pictures = partyPictures,
         picture = if (showMovie) party.media.toFriendMedia().widePicture.orEmpty() else "",
         pictureTitle = if (showMovie) party.media.displayTitle() else "",
+        poll = poll?.let { pollControls(it, party) } ?: PlayerControlPoll(),
+        pollTitles = pollTitles,
         active = true,
         synced = !elsewhere,
         code = party.code,
@@ -185,6 +201,67 @@ internal fun PlayerScreenRuntime.rememberPartyControlsState(): PlayerControlPart
         pillPinned = partyPillPinned(party, playback, notice),
         chat = chat,
     )
+}
+
+@Composable
+private fun pollControls(poll: PartyPoll, party: ActiveParty): PlayerControlPoll {
+    val leader = poll.leader
+    val ownVote = poll.votes[party.memberId]
+    return PlayerControlPoll(
+        id = poll.id,
+        votedLabel = stringResource(Res.string.party_poll_voted, poll.votes.size, party.members.size),
+        voted = ownVote != null,
+        openLabel = leader?.let { stringResource(Res.string.party_poll_open, it.title) }
+            ?: stringResource(Res.string.party_poll_waiting),
+        hasLeader = leader != null,
+        options = poll.options.map { option ->
+            val count = poll.count(option)
+            PlayerControlTitle(
+                key = option.key,
+                title = option.title,
+                picture = (option.poster ?: option.background).orEmpty(),
+                detail = stringResource(if (count == 1) Res.string.party_poll_vote_one else Res.string.party_poll_votes, count),
+                selected = option.key == ownVote,
+            )
+        },
+    )
+}
+
+private fun FriendMedia.toControlTitle(detail: String = releaseInfo.orEmpty()): PlayerControlTitle =
+    PlayerControlTitle(key = key, title = title, picture = (poster ?: background).orEmpty(), detail = detail)
+
+/** Leaves the player for the page of a title. */
+private fun PlayerScreenRuntime.openFriendMedia(media: FriendMedia) {
+    showPartyPanel = false
+    flushWatchProgress()
+    args.onOpenFriendMedia(media)
+}
+
+@OptIn(ExperimentalEncodingApi::class)
+private fun decodeText(encoded: String): String? = runCatching {
+    Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL).decode(encoded).decodeToString()
+}.getOrNull()
+
+/** The poll in the player page; only the host starts, ends and opens. */
+private fun PlayerScreenRuntime.handlePollControlsEvent(type: String, value: Double): Boolean {
+    val isHost = PartyRepository.state.value.party?.isHost == true
+    when {
+        type == "partyPollPicker" -> playerPollPickerOpen = value >= 0.5
+        type == "partyPollEnd" -> if (isHost) PartyRepository.endPoll()
+        type == "partyPollOpen" -> {
+            val leader = PartyRepository.poll.value?.leader
+            if (isHost && leader != null) openFriendMedia(leader.toFriendMedia())
+        }
+        type.startsWith(POLL_VOTE_EVENT) -> decodeText(type.removePrefix(POLL_VOTE_EVENT))?.let { PartyRepository.vote(it) }
+        type.startsWith(POLL_START_EVENT) -> {
+            playerPollPickerOpen = false
+            val keys = decodeText(type.removePrefix(POLL_START_EVENT))?.split('\n').orEmpty()
+            val titles = pollTitles().associateBy { it.key }
+            if (isHost) PartyRepository.startPoll(keys.mapNotNull { titles[it]?.toPollMedia() })
+        }
+        else -> return false
+    }
+    return true
 }
 
 @OptIn(ExperimentalEncodingApi::class)
@@ -223,10 +300,17 @@ internal fun PlayerScreenRuntime.handlePartyControlsEvent(type: String, value: D
         "partyChatVisible" -> partyChatVisible = value >= 0.5
         "partyModalOpen" -> {
             playerPartyModalOpen = value >= 0.5
-            if (!playerPartyModalOpen) playerFriendChatUserId = null
+            if (!playerPartyModalOpen) {
+                playerFriendChatUserId = null
+                playerFriendTogetherUserId = null
+                playerPollPickerOpen = false
+            }
         }
-        "friendCloseChat" -> playerFriendChatUserId = null
-        else -> return handleFriendControlsEvent(type)
+        "friendCloseChat" -> {
+            playerFriendChatUserId = null
+            playerFriendTogetherUserId = null
+        }
+        else -> return handlePollControlsEvent(type, value) || handleFriendControlsEvent(type)
     }
     return true
 }
@@ -236,7 +320,32 @@ private fun PlayerScreenRuntime.handleFriendControlsEvent(type: String): Boolean
     when {
         type.startsWith(FRIEND_OPEN_CHAT_EVENT) -> {
             playerFriendChatUserId = type.removePrefix(FRIEND_OPEN_CHAT_EVENT).takeIf { it.isNotBlank() }
+            playerFriendTogetherUserId = null
         }
+        type.startsWith(FRIEND_TOGETHER_EVENT) -> {
+            playerFriendTogetherUserId = type.removePrefix(FRIEND_TOGETHER_EVENT).takeIf { it.isNotBlank() }
+            playerFriendChatUserId = null
+        }
+        type.startsWith(FRIEND_PARTY_INVITE_EVENT) -> {
+            val friend = FriendsRepository.state.value.friend(type.removePrefix(FRIEND_PARTY_INVITE_EVENT))
+            if (friend != null) FriendsRepository.inviteToParty(friend)
+        }
+        type.startsWith(FRIEND_OPEN_TITLE_EVENT) -> {
+            val friend = FriendsRepository.state.value.friend(type.removePrefix(FRIEND_OPEN_TITLE_EVENT))
+            friend?.openableMedia?.let { openFriendMedia(it) }
+        }
+        type.startsWith(FRIEND_OPEN_COMMON_EVENT) -> {
+            val key = decodeText(type.removePrefix(FRIEND_OPEN_COMMON_EVENT))
+            val titles = playerTogetherShared.map { it.media } + playerTogetherProfile?.forBoth.orEmpty()
+            titles.firstOrNull { it.key == key }?.let { openFriendMedia(it) }
+        }
+        type.startsWith(FRIEND_MUTE_EVENT) -> {
+            val userId = type.removePrefix(FRIEND_MUTE_EVENT)
+            FriendsSettings.update {
+                it.copy(mutedFriends = if (userId in it.mutedFriends) it.mutedFriends - userId else it.mutedFriends + userId)
+            }
+        }
+        type.startsWith(FRIEND_REMOVE_EVENT) -> FriendsRepository.removeFriend(type.removePrefix(FRIEND_REMOVE_EVENT))
         type.startsWith(FRIEND_CHAT_SEND_EVENT) -> {
             val payload = type.removePrefix(FRIEND_CHAT_SEND_EVENT)
             val separator = payload.indexOf(':')
@@ -313,6 +422,10 @@ private fun PlayerScreenRuntime.rememberPlayerControlFriendsState(partyActive: B
     val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
     val pictures = preferences.listLook == FriendsLook.Pictures
     if (!available) return PlayerControlFriendsState()
+    val partyState by PartyRepository.state.collectAsStateWithLifecycle()
+    val partyAvailable by PartyRepository.available.collectAsStateWithLifecycle()
+    val inviteLabel = stringResource(if (partyActive) Res.string.friends_menu_invite else Res.string.friends_menu_start_party)
+    val together = rememberTogetherControls(playerFriendTogetherUserId?.takeIf { playerPartyModalOpen }?.let(state::friend))
     val friends = state.friends.map { friend ->
         val activity = friend.activity
         val watchingTitle = activity?.media?.label().orEmpty()
@@ -339,6 +452,11 @@ private fun PlayerScreenRuntime.rememberPlayerControlFriendsState(partyActive: B
             picture = if (pictures) (activity?.media ?: friend.lastWatched?.media)?.widePicture.orEmpty() else "",
             cardText = if (activity != null) friendCardText(friend, now) else "",
             partyLabel = partyLabel,
+            inviteLabel = if (partyAvailable) inviteLabel else "",
+            canInviteToParty = friend.isOnline && !partyState.busy,
+            openLabel = friend.openableMedia?.let { stringResource(Res.string.party_poll_open, it.title) }.orEmpty(),
+            muted = friend.userId in preferences.mutedFriends,
+            removeMessage = stringResource(Res.string.friends_menu_remove_message, friend.name),
         )
     }
     val invites = state.invites.map { invite ->
@@ -406,7 +524,47 @@ private fun PlayerScreenRuntime.rememberPlayerControlFriendsState(partyActive: B
         activeChatFriendId = openChatId.orEmpty(),
         chatHasOlder = openChatId != null && openChatId in older,
         chatMessages = mappedMessages,
+        together = together,
         labels = friendControlLabels(onlineCount = state.onlineCount, activeFriendName = activeFriend?.name),
+    )
+}
+
+/** Watched together, the shared list and ideas for both, like the page in the friends list. */
+@Composable
+private fun PlayerScreenRuntime.rememberTogetherControls(friend: Friend?): PlayerControlTogether {
+    val userId = friend?.userId
+    LaunchedEffect(userId) {
+        playerTogetherProfile = null
+        playerTogetherShared = emptyList()
+        if (userId == null) return@LaunchedEffect
+        playerTogetherShared = FriendsRepository.sharedList(userId).orEmpty()
+        // The suggestions are worked out on the server the first time.
+        repeat(12) {
+            FriendsRepository.profile(userId)?.let { playerTogetherProfile = it }
+            if (playerTogetherProfile?.forBothReady == true) return@LaunchedEffect
+            delay(3_000)
+        }
+    }
+    if (friend == null) return PlayerControlTogether()
+    val profile = playerTogetherProfile
+    val time = profile?.together
+    return PlayerControlTogether(
+        userId = friend.userId,
+        time = when {
+            time == null -> "…"
+            !time.counted -> stringResource(Res.string.friends_together_off)
+            else -> watchTime(time.minutes)
+        },
+        titles = time?.titles.orEmpty().take(3).map { "${it.title} · ${watchTime(it.minutes)}" },
+        shared = playerTogetherShared.map {
+            it.media.toControlTitle(
+                stringResource(Res.string.friends_shared_by, if (it.mine) stringResource(Res.string.friends_you) else friend.name),
+            )
+        },
+        forBoth = profile?.forBoth.orEmpty().take(10).map { it.toControlTitle() },
+        forBothNote = stringResource(
+            if (profile?.forBothReady == true) Res.string.friends_for_both_empty else Res.string.friends_for_both_loading,
+        ),
     )
 }
 
@@ -433,6 +591,17 @@ private fun friendControlLabels(onlineCount: Int, activeFriendName: String?): Ma
     "chatRead" to stringResource(Res.string.friends_chat_read),
     "chatPlaceholder" to stringResource(Res.string.party_chat_placeholder),
     "chatSend" to stringResource(Res.string.party_chat_send),
+    "tabChat" to stringResource(Res.string.friends_tab_chat),
+    "tabTogether" to stringResource(Res.string.friends_tab_together),
+    "menuMessage" to stringResource(Res.string.friends_menu_message),
+    "menuTogether" to stringResource(Res.string.friends_menu_together),
+    "mute" to stringResource(Res.string.friends_mute),
+    "unmute" to stringResource(Res.string.friends_menu_unmute),
+    "remove" to stringResource(Res.string.friends_remove),
+    "togetherTime" to stringResource(Res.string.friends_together_time),
+    "sharedList" to stringResource(Res.string.friends_shared_list),
+    "sharedEmpty" to stringResource(Res.string.friends_shared_empty),
+    "forBoth" to stringResource(Res.string.friends_for_both),
 )
 
 @Composable
@@ -473,6 +642,14 @@ private fun partyControlLabels(): Map<String, String> = mapOf(
     "chatSend" to stringResource(Res.string.party_chat_send),
     "chatNotSent" to stringResource(Res.string.party_chat_not_sent),
     "chatNewMessages" to stringResource(Res.string.party_chat_new_messages),
+    "pollStart" to stringResource(Res.string.party_poll_start),
+    "pollTitle" to stringResource(Res.string.party_poll_title),
+    "pollEnd" to stringResource(Res.string.party_poll_end),
+    "pollPick" to stringResource(Res.string.party_poll_pick, PartyPoll.MIN_OPTIONS, PartyPoll.MAX_OPTIONS),
+    "pollFilter" to stringResource(Res.string.party_poll_filter),
+    "pollEmpty" to stringResource(Res.string.party_poll_empty),
+    // The page puts the real number in the place of the 0.
+    "pollStartCount" to stringResource(Res.string.party_poll_start_count, 0),
 )
 
 private fun String.initial(): String = trim().take(1).uppercase()
@@ -480,6 +657,14 @@ private fun String.initial(): String = trim().take(1).uppercase()
 private const val REMOVE_MEMBER_EVENT = "partyRemoveMember:"
 private const val CHAT_SEND_EVENT = "partyChatSend:"
 private const val CHAT_RETRY_EVENT = "partyChatRetry:"
+private const val POLL_VOTE_EVENT = "partyVote:"
+private const val POLL_START_EVENT = "partyPollStart:"
+private const val FRIEND_TOGETHER_EVENT = "friendTogether:"
+private const val FRIEND_PARTY_INVITE_EVENT = "friendPartyInvite:"
+private const val FRIEND_OPEN_TITLE_EVENT = "friendOpenTitle:"
+private const val FRIEND_OPEN_COMMON_EVENT = "friendOpenCommon:"
+private const val FRIEND_MUTE_EVENT = "friendMute:"
+private const val FRIEND_REMOVE_EVENT = "friendRemove:"
 private const val FRIEND_OPEN_CHAT_EVENT = "friendOpenChat:"
 private const val FRIEND_CHAT_SEND_EVENT = "friendChatSend:"
 private const val FRIEND_CHAT_RETRY_EVENT = "friendChatRetry:"

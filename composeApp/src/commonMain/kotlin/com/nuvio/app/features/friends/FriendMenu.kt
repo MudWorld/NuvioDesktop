@@ -27,6 +27,10 @@ import com.nuvio.app.features.party.PartyRepository
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
+/** What the friend watches now, or watched last. */
+internal val Friend.openableMedia: FriendMedia?
+    get() = (activity?.media ?: lastWatched?.media)?.takeIf { it.metaId.isNotBlank() }
+
 /** A right click on a friend opens the menu at the mouse. */
 @Composable
 internal fun FriendMenuArea(
@@ -78,7 +82,7 @@ internal fun FriendMenuItems(
     val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
     val partyState by PartyRepository.state.collectAsStateWithLifecycle()
     val partyAvailable by PartyRepository.available.collectAsStateWithLifecycle()
-    val media = (friend.activity?.media ?: friend.lastWatched?.media)?.takeIf { it.metaId.isNotBlank() }
+    val media = friend.openableMedia
     val muted = friend.userId in preferences.mutedFriends
     if (partyAvailable) {
         MenuItem(

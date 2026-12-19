@@ -1795,6 +1795,11 @@ internal fun MainAppContent(
                             }
                         },
                         onOpenPartyMedia = ::openPartyMedia,
+                        onOpenFriendMedia = { media ->
+                            if (navController.currentRoute is PlayerRoute) navController.popBackStack()
+                            if (navController.currentRoute is StreamRoute) navController.popBackStack()
+                            navController.openPreview(media.toPreview())
+                        },
                     )
                 }
                 entry<CatalogRoute> { route ->

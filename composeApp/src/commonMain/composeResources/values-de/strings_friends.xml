@@ -31,7 +31,7 @@
     <string name="friends_tab_friends">Freunde</string>
     <string name="friends_tab_party">Watch Party</string>
     <string name="friends_panel_title">Freunde &amp; Watch Party</string>
-    <string name="friends_player_chat_hint">Klick auf einen Freund öffnet direkt den Chat hier im Panel.</string>
+    <string name="friends_player_chat_hint">Klick öffnet den Chat, Rechtsklick zeigt alle Funktionen.</string>
     <string name="friends_chat_empty">Noch keine Nachrichten mit %1$s</string>
     <string name="friends_chat_older">Ältere Nachrichten</string>
     <string name="friends_chat_not_sent">Nicht gesendet. Nochmal versuchen</string>

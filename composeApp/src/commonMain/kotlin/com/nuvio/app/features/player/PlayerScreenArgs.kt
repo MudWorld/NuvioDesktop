@@ -1,6 +1,7 @@
 package com.nuvio.app.features.player
 
 import androidx.compose.ui.Modifier
+import com.nuvio.app.features.friends.FriendMedia
 import com.nuvio.app.features.party.PartyMedia
 
 internal typealias PlayerReleaseBeforeBack = (
@@ -50,5 +51,6 @@ internal data class PlayerScreenArgs(
     val launchId: Long? = null,
     val sourceFilename: String? = null,
     val onOpenPartyMedia: (PartyMedia) -> Unit = {},
+    val onOpenFriendMedia: (FriendMedia) -> Unit = {},
     val stream: com.nuvio.app.features.streams.StreamItem? = null,
 )

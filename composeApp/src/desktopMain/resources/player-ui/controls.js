@@ -3961,6 +3961,10 @@ document.addEventListener("keydown", event => {
     dismissPartyConfirm();
     return;
   }
+  if (event.key === "Escape" && activeModal === "party" && (closeFriendMenu() || closePollPicker())) {
+    event.preventDefault();
+    return;
+  }
   if (event.key === "Escape" && activeModal) {
     clearSpaceHoldTimerAndStopSpeedBoost();
     event.preventDefault();
@@ -4078,7 +4082,7 @@ document.addEventListener("keydown", event => {
   }
 
   if (activeModal && event.code.startsWith("Arrow") && document.activeElement && document.activeElement.tagName !== "BODY" && document.activeElement !== root) {
-    const modalEl = isPartyConfirmOpen() ? partyConfirm : modalByName[activeModal];
+    const modalEl = isPartyConfirmOpen() ? partyConfirm : friendMenu.hidden ? modalByName[activeModal] : friendMenu;
     if (!modalEl) return;
     const focusable = Array.from(modalEl.querySelectorAll('button:not([disabled]):not([hidden]), input:not([disabled]):not([hidden]), [tabindex]:not([tabindex="-1"])'))
       .filter(el => el.offsetWidth > 0 || el.offsetHeight > 0);

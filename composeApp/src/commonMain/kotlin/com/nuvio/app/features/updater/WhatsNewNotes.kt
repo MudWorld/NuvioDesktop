@@ -9,6 +9,13 @@ package com.nuvio.app.features.updater
 internal object WhatsNewNotes {
     val all: List<PatchNotes> = listOf(
         PatchNotes(
+            id = 3,
+            added = listOf(
+                "Das Rechtsklick-Menü für Freunde gibt es jetzt auch im Player, dazu die Seite „Gemeinsam“.",
+                "Abstimmungen gehen jetzt auch im Player: Der Gastgeber wählt die Titel aus, alle am PC stimmen direkt dort ab.",
+            ),
+        ),
+        PatchNotes(
             id = 2,
             added = listOf(
                 "Rechtsklick auf einen Freund öffnet ein Menü: zur Watch Party einladen, mitgucken, Nachricht schreiben, stummschalten und mehr.",

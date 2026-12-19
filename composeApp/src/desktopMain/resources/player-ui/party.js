@@ -51,6 +51,21 @@ const partyChatNew = document.getElementById("partyChatNew");
 const partyChatNewLabel = document.getElementById("partyChatNewLabel");
 const partyChatInput = document.getElementById("partyChatInput");
 const partyChatSend = document.getElementById("partyChatSend");
+const partyFriendTabIndicator = document.getElementById("partyFriendTabIndicator");
+const partyFriendTabChat = document.getElementById("partyFriendTabChat");
+const partyFriendTabTogether = document.getElementById("partyFriendTabTogether");
+const partyFriendTogether = document.getElementById("partyFriendTogether");
+const partyFriendChatViewport = document.getElementById("partyFriendChatViewport");
+const partyFriendChatComposer = document.getElementById("partyFriendChatComposer");
+const friendMenu = document.getElementById("friendMenu");
+const pollPicker = document.getElementById("pollPicker");
+const pollPickerHint = document.getElementById("pollPickerHint");
+const pollFilter = document.getElementById("pollFilter");
+const pollPickerList = document.getElementById("pollPickerList");
+const pollPickerCancel = document.getElementById("pollPickerCancel");
+const pollPickerStart = document.getElementById("pollPickerStart");
+const pollMinTitles = 2;
+const pollMaxTitles = 6;
 const partyCodeLength = 6;
 const partyChatAvatarSize = 28;
 const partyChatMaxLength = 500;
@@ -72,6 +87,11 @@ let partyConfirmClosesPanel = false;
 let partyTab = "party";
 let partyRootTab = "friends";
 let selectedFriendId = "";
+let friendTab = "chat";
+let friendTogetherSignature = "";
+let pollPickerOpen = false;
+let pollPickerSignature = "";
+let pollChosen = [];
 let friendsListSignature = "";
 let friendChatSignature = "";
 let friendChatLastId = "";
@@ -484,8 +504,108 @@ const buildPictureCard = (tag, picture, content) => {
   return card;
 };
 
+const buildTitleTile = (item, focusKey, onClick) => {
+  const tile = partyElement("button", item.selected ? "poll-tile selected" : "poll-tile");
+  tile.setAttribute("aria-pressed", String(Boolean(item.selected)));
+  if (item.picture) {
+    const image = document.createElement("img");
+    image.alt = "";
+    image.loading = "lazy";
+    image.addEventListener("error", () => image.remove());
+    image.src = item.picture;
+    tile.appendChild(image);
+  }
+  const strip = partyElement("span", "poll-tile-strip");
+  strip.appendChild(partyElement("span", "poll-tile-title", item.title || ""));
+  if (item.detail) strip.appendChild(partyElement("span", "poll-tile-detail", item.detail));
+  tile.appendChild(strip);
+  return partyAction(tile, focusKey, onClick);
+};
+
+const hasPoll = party => Boolean(party.poll && party.poll.id);
+
+const buildPartyPoll = party => {
+  const poll = party.poll;
+  const section = partyElement("div", "party-section");
+  const header = partyElement("div", "poll-header");
+  header.appendChild(partyElement("span", "poll-title", partyLabel("pollTitle")));
+  header.appendChild(partyElement("span", "friend-sub", poll.votedLabel || ""));
+  section.appendChild(header);
+  const grid = partyElement("div", "poll-grid");
+  normalizeItems(poll.options).forEach(option => grid.appendChild(
+    buildTitleTile(option, `vote:${option.key}`, () => send(`partyVote:${partyEncodeText(option.key)}`, 0)),
+  ));
+  section.appendChild(grid);
+  if (party.isHost) {
+    const actions = partyElement("div", "poll-actions");
+    actions.appendChild(partyButtonElement(partyLabel("pollEnd"), "", "pollEnd", () => send("partyPollEnd", 0)));
+    const open = partyButtonElement(poll.openLabel || "", "primary", "pollOpen", () => closeAndSendParty("partyPollOpen"));
+    open.disabled = !poll.hasLeader;
+    actions.appendChild(open);
+    section.appendChild(actions);
+  }
+  return section;
+};
+
+const openPollPicker = () => {
+  pollPickerOpen = true;
+  pollPickerSignature = "";
+  pollChosen = [];
+  pollFilter.value = "";
+  send("partyPollPicker", 1);
+  if (activeModal === "party") renderPartyModal();
+  pollFilter.focus({ preventScroll: true });
+};
+
+const closePollPicker = () => {
+  if (!pollPickerOpen) return false;
+  pollPickerOpen = false;
+  pollPickerList.textContent = "";
+  send("partyPollPicker", 0);
+  if (activeModal === "party") renderPartyModal();
+  return true;
+};
+
+const updatePollPickerStart = () => {
+  pollPickerStart.textContent = partyLabel("pollStartCount").replace("0", String(pollChosen.length));
+  pollPickerStart.disabled = pollChosen.length < pollMinTitles;
+};
+
+const renderPollPicker = party => {
+  const titles = normalizeItems(party.pollTitles);
+  const filter = pollFilter.value.trim().toLowerCase();
+  const signature = JSON.stringify({ filter, keys: titles.map(item => item.key) });
+  if (signature === pollPickerSignature) return;
+  pollPickerSignature = signature;
+  pollPickerHint.textContent = partyLabel("pollPick");
+  pollFilter.placeholder = partyLabel("pollFilter");
+  pollPickerCancel.textContent = partyLabel("cancel", "Cancel");
+  updatePollPickerStart();
+  pollPickerList.textContent = "";
+  pollPickerList.scrollTop = 0;
+  const shown = titles.filter(item => String(item.title || "").toLowerCase().includes(filter));
+  if (!shown.length) {
+    pollPickerList.appendChild(partyElement("p", "party-note", partyLabel("pollEmpty")));
+    return;
+  }
+  const grid = partyElement("div", "poll-grid");
+  shown.forEach(item => {
+    const tile = buildTitleTile({ ...item, detail: "", selected: pollChosen.includes(item.key) }, `pick:${item.key}`, () => {
+      if (pollChosen.includes(item.key)) pollChosen = pollChosen.filter(key => key !== item.key);
+      else if (pollChosen.length < pollMaxTitles) pollChosen = [...pollChosen, item.key];
+      const selected = pollChosen.includes(item.key);
+      tile.classList.toggle("selected", selected);
+      tile.setAttribute("aria-pressed", String(selected));
+      updatePollPickerStart();
+    });
+    grid.appendChild(tile);
+  });
+  pollPickerList.appendChild(grid);
+};
+
 const buildPartyContent = party => {
   const content = partyElement("div", "party-content");
+  if (hasPoll(party)) content.appendChild(buildPartyPoll(party));
   if (party.pictures && party.pictureTitle) {
     content.appendChild(buildPictureCard("div", party.picture, partyElement("div", "picture-card-title", party.pictureTitle)));
   }
@@ -504,6 +624,9 @@ const buildPartyContent = party => {
   overview.appendChild(buildPartyMembers(party));
   content.appendChild(overview);
 
+  if (party.isHost && !hasPoll(party)) {
+    content.appendChild(partyButtonElement(partyLabel("pollStart"), "", "pollStart", openPollPicker));
+  }
   if (party.isHost) content.appendChild(buildPartyHostSettings(party));
   if (!party.isHost && party.hostOnly) {
     const note = partyElement("div", "party-host-only-note");
@@ -790,6 +913,9 @@ const onPartyModalOpened = () => {
     selectedFriendId = "";
   }
   if (partyRootTab === "party" && partyUnreadCount() > 0) partyTab = "chat";
+  const party = currentParty();
+  // A poll that still waits for the own vote comes first.
+  if (hasPoll(party) && !party.poll.voted) partyTab = "party";
 };
 
 // Unread messages, "watch along" or "invite"; false when there is nothing to show.
@@ -828,8 +954,72 @@ const buildFriendAvatarNode = (item, size, presenceClass = "") =>
     presenceClass,
   );
 
+const closeFriendMenu = () => {
+  if (friendMenu.hidden) return false;
+  friendMenu.hidden = true;
+  friendMenu.textContent = "";
+  return true;
+};
+
+const openFriendMenu = (friend, x, y) => {
+  friendMenu.textContent = "";
+  const add = (label, onClick, disabled = false) => {
+    if (!label) return;
+    const item = partyElement("button", "friend-menu-item", label);
+    item.setAttribute("role", "menuitem");
+    item.disabled = disabled;
+    friendMenu.appendChild(partyAction(item, "", () => {
+      closeFriendMenu();
+      onClick();
+    }));
+  };
+  const id = friend.userId;
+  add(friend.inviteLabel, () => send(`friendPartyInvite:${id}`, 0), !friend.canInviteToParty);
+  if (friend.canAsk) add(friendLabel("watchAlong"), () => send(`friendWatchAlong:${id}`, 0));
+  add(friendLabel("menuMessage"), () => openFriendChat(id));
+  add(friendLabel("menuTogether"), () => openFriendTogether(id));
+  add(friend.openLabel, () => closeAndSendParty(`friendOpenTitle:${id}`));
+  add(friendLabel(friend.muted ? "unmute" : "mute"), () => send(`friendMute:${id}`, 0));
+  add(friendLabel("remove"), () => showPartyConfirm({
+    title: friendLabel("remove"),
+    message: friend.removeMessage,
+    confirmLabel: partyLabel("remove"),
+    danger: true,
+    onConfirm: () => send(`friendRemove:${id}`, 0),
+  }));
+  friendMenu.hidden = false;
+  const area = partyModal.getBoundingClientRect();
+  const left = Math.min(x - area.left, area.width - friendMenu.offsetWidth - 8);
+  const top = Math.min(y - area.top, area.height - friendMenu.offsetHeight - 8);
+  friendMenu.style.left = `${Math.max(8, left)}px`;
+  friendMenu.style.top = `${Math.max(8, top)}px`;
+  const first = friendMenu.querySelector("button:not([disabled])");
+  if (first) first.focus({ preventScroll: true });
+};
+
+const addFriendMenu = (element, friend) => {
+  element.addEventListener("contextmenu", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    // The menu key of the keyboard may have no mouse position.
+    const box = element.getBoundingClientRect();
+    const byMouse = event.clientX > 0 || event.clientY > 0;
+    openFriendMenu(friend, byMouse ? event.clientX : box.left + 24, byMouse ? event.clientY : box.top + 24);
+  });
+  return element;
+};
+
+const openFriendTogether = userId => {
+  selectedFriendId = userId;
+  friendTab = "together";
+  friendTogetherSignature = "";
+  send(`friendTogether:${userId}`, 0);
+  if (activeModal === "party") renderPartyModal();
+};
+
 const openFriendChat = userId => {
   selectedFriendId = userId;
+  friendTab = "chat";
   friendChatSignature = "";
   friendChatLastId = "";
   partyFriendChatInput.value = "";
@@ -898,7 +1088,7 @@ const buildFriendMovieCard = friend => {
     openFriendChat(friend.userId);
   });
   if (Number(friend.progress) >= 0) card.appendChild(friendProgressBar(friend.progress));
-  return card;
+  return addFriendMenu(card, friend);
 };
 
 const buildFriendListRow = friend => {
@@ -930,7 +1120,7 @@ const buildFriendListRow = friend => {
   if (Number(friend.progress) >= 0) {
     row.appendChild(friendProgressBar(friend.progress));
   }
-  return row;
+  return addFriendMenu(row, friend);
 };
 
 const renderFriendsList = friends => {
@@ -988,7 +1178,65 @@ const renderFriendWatchingCard = friend => {
   }
 };
 
+const buildTogetherList = (title, items, note) => {
+  const section = partyElement("div", "friend-together-section");
+  section.appendChild(partyElement("div", "friend-group-label", title));
+  if (!items.length) section.appendChild(partyElement("p", "party-note", note));
+  items.forEach(item => {
+    const row = partyAction(partyElement("button", "friend-list-row"), `common:${item.key}`, () => {
+      closeAndSendParty(`friendOpenCommon:${partyEncodeText(item.key)}`);
+    });
+    const main = partyElement("div", "friend-list-main");
+    if (item.picture) {
+      const image = partyElement("img", "friend-together-picture");
+      image.alt = "";
+      image.addEventListener("error", () => image.remove());
+      image.src = item.picture;
+      main.appendChild(image);
+    }
+    const copy = partyElement("div", "friend-copy");
+    copy.appendChild(partyElement("div", "friend-name", item.title || ""));
+    if (item.detail) copy.appendChild(partyElement("div", "friend-sub", item.detail));
+    main.appendChild(copy);
+    row.appendChild(main);
+    section.appendChild(row);
+  });
+  return section;
+};
+
+const renderFriendTogether = (friends, friend) => {
+  // Until the app has switched, this is still the page of the friend opened before.
+  const together = friends.together && friends.together.userId === friend.userId ? friends.together : {};
+  const signature = JSON.stringify([friend.userId, together]);
+  if (signature === friendTogetherSignature) return;
+  friendTogetherSignature = signature;
+  const scrollTop = partyFriendTogether.scrollTop;
+  partyFriendTogether.textContent = "";
+  const time = partyElement("div", "friend-together-section");
+  time.appendChild(partyElement("div", "friend-group-label", friendLabel("togetherTime")));
+  time.appendChild(partyElement("div", "friend-together-time", together.time || "…"));
+  (Array.isArray(together.titles) ? together.titles : []).forEach(title => time.appendChild(partyElement("div", "friend-sub", title)));
+  partyFriendTogether.appendChild(time);
+  partyFriendTogether.appendChild(buildTogetherList(friendLabel("sharedList"), normalizeItems(together.shared), friendLabel("sharedEmpty")));
+  partyFriendTogether.appendChild(buildTogetherList(friendLabel("forBoth"), normalizeItems(together.forBoth), together.forBothNote || "…"));
+  partyFriendTogether.scrollTop = scrollTop;
+};
+
 const renderFriendChatView = (friends, friend) => {
+  const isTogether = friendTab === "together";
+  partyFriendTabChat.textContent = friendLabel("tabChat", "Chat");
+  partyFriendTabTogether.textContent = friendLabel("tabTogether", "Together");
+  partyFriendTabChat.classList.toggle("selected", !isTogether);
+  partyFriendTabTogether.classList.toggle("selected", isTogether);
+  partyFriendTabIndicator.classList.toggle("chat", isTogether);
+  partyFriendTogether.hidden = !isTogether;
+  partyFriendChatViewport.hidden = isTogether;
+  partyFriendChatComposer.hidden = isTogether;
+  if (isTogether) {
+    partyFriendWatching.hidden = true;
+    renderFriendTogether(friends, friend);
+    return;
+  }
   renderFriendWatchingCard(friend);
   partyFriendOlderButton.textContent = friendLabel("chatOlder", "Older messages");
   partyFriendOlderWrap.hidden = !friends.chatHasOlder || friends.activeChatFriendId !== friend.userId;
@@ -1060,6 +1308,7 @@ const partyPanelSignature = party => JSON.stringify({
   ...party,
   chat: null,
   friends: null,
+  pollTitles: null,
   pillMessage: "",
   pillPinned: false,
   message: "",
@@ -1117,15 +1366,26 @@ const renderPartyModal = () => {
   if (showFriends) {
     partyTabs.hidden = true;
     partyBody.hidden = true;
+    pollPicker.hidden = true;
     partyChatBox.hidden = true;
     renderPartyChat(false);
     syncPartyChatVisible();
     return;
   }
 
+  // Picking ends when the party is gone, has another host or got a poll meanwhile.
+  if (pollPickerOpen && !(party.active && party.isHost && !hasPoll(party))) {
+    closePollPicker();
+    return;
+  }
   renderPartyTabs();
-  const chatTab = Boolean(party.active) && partyTab === "chat";
-  partyBody.hidden = chatTab;
+  const chatTab = Boolean(party.active) && partyTab === "chat" && !pollPickerOpen;
+  pollPicker.hidden = !pollPickerOpen;
+  if (pollPickerOpen) {
+    partyTabs.hidden = true;
+    renderPollPicker(party);
+  }
+  partyBody.hidden = chatTab || pollPickerOpen;
   partyChatBox.hidden = !chatTab;
   renderPartyChat(chatTab);
   syncPartyChatVisible();
@@ -1148,6 +1408,10 @@ const renderPartyModal = () => {
 
 const onPartyModalClosed = () => {
   send("partyModalOpen", 0);
+  closeFriendMenu();
+  pollPickerOpen = false;
+  pollPickerList.textContent = "";
+  friendTogetherSignature = "";
   if (selectedFriendId) {
     selectedFriendId = "";
     send("friendCloseChat", 0);
@@ -1177,6 +1441,40 @@ const applyPartyControls = previous => {
   }
   if (!party.active && before.active) closePartyConfirm();
 };
+
+partyModal.addEventListener("pointerdown", event => {
+  if (!friendMenu.contains(event.target)) closeFriendMenu();
+}, true);
+
+partyFriendsList.addEventListener("scroll", closeFriendMenu, { passive: true });
+
+window.addEventListener("resize", closeFriendMenu);
+
+friendMenu.addEventListener("click", event => event.stopPropagation());
+
+partyFriendTabChat.addEventListener("click", event => {
+  event.stopPropagation();
+  if (friendTab !== "chat") openFriendChat(selectedFriendId);
+});
+
+partyFriendTabTogether.addEventListener("click", event => {
+  event.stopPropagation();
+  if (friendTab !== "together") openFriendTogether(selectedFriendId);
+});
+
+pollFilter.addEventListener("input", () => renderPollPicker(currentParty()));
+
+pollPickerCancel.addEventListener("click", event => {
+  event.stopPropagation();
+  closePollPicker();
+});
+
+pollPickerStart.addEventListener("click", event => {
+  event.stopPropagation();
+  if (pollChosen.length < pollMinTitles) return;
+  send(`partyPollStart:${partyEncodeText(pollChosen.join("\n"))}`, 0);
+  closePollPicker();
+});
 
 partyTabParty.addEventListener("click", event => {
   event.stopPropagation();

@@ -511,11 +511,26 @@
             <button class="party-tab selected" id="partyRootTabFriends" type="button" data-party-focus="rootFriends"><span class="party-tab-label">Friends</span><span class="party-unread" id="partyRootFriendsBadge" hidden><span class="party-unread-count"></span></span></button>
             <button class="party-tab" id="partyRootTabParty" type="button" data-party-focus="rootParty"><span class="party-tab-label">Watch party</span><span class="party-live-dot" id="partyRootPartyLiveDot" hidden></span><span class="party-unread" id="partyRootPartyBadge" hidden><span class="party-unread-count"></span></span></button>
           </div>
+          <div class="poll-picker" id="pollPicker" hidden>
+            <p class="party-text" id="pollPickerHint"></p>
+            <input class="poll-filter" id="pollFilter" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+            <div class="poll-picker-list" id="pollPickerList"></div>
+            <div class="poll-actions">
+              <button class="party-button" id="pollPickerCancel" type="button"></button>
+              <button class="party-button primary" id="pollPickerStart" type="button"></button>
+            </div>
+          </div>
           <div class="party-friends-view" id="partyFriendsView" hidden>
             <div class="party-friends-list" id="partyFriendsList"></div>
             <div class="party-friend-chat" id="partyFriendChat" hidden>
+              <div class="party-tabs party-friend-tabs">
+                <span class="party-tab-indicator" id="partyFriendTabIndicator"></span>
+                <button class="party-tab" id="partyFriendTabChat" type="button"></button>
+                <button class="party-tab" id="partyFriendTabTogether" type="button"></button>
+              </div>
+              <div class="friend-together" id="partyFriendTogether" hidden></div>
               <div class="party-friend-watching" id="partyFriendWatching" hidden></div>
-              <div class="party-chat-viewport">
+              <div class="party-chat-viewport" id="partyFriendChatViewport">
                 <div class="party-chat-scroll" id="partyFriendChatScroll">
                   <div class="party-friend-older-wrap" id="partyFriendOlderWrap" hidden>
                     <button class="party-mini-button" id="partyFriendOlderButton" type="button"></button>
@@ -527,7 +542,7 @@
                   <div class="party-chat-empty-title" id="partyFriendChatEmptyTitle"></div>
                 </div>
               </div>
-              <div class="party-chat-composer">
+              <div class="party-chat-composer" id="partyFriendChatComposer">
                 <textarea class="party-chat-input" id="partyFriendChatInput" rows="1" maxlength="1000" autocomplete="off" spellcheck="true"></textarea>
                 <button class="party-chat-send" id="partyFriendChatSend" type="button" disabled><svg><use href="#icon-arrow-up"></use></svg></button>
               </div>
@@ -555,6 +570,7 @@
             </div>
           </div>
         </div>
+        <div class="friend-menu" id="friendMenu" role="menu" hidden></div>
         <div class="party-confirm" id="partyConfirm" hidden>
           <div class="party-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="partyConfirmTitle">
             <div class="party-confirm-title" id="partyConfirmTitle"></div>
