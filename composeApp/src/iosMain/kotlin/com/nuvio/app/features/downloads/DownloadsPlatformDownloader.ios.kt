@@ -113,6 +113,39 @@ fun resumeDownloadsForAppForeground() {
 
 private val bgBridgeLock = NSLock()
 private var activeBgBridgeTransfers = 0
+private val activeHostDownloads = HashMap<String, Int>()
+
+private fun retainHostDownload(url: String): Int {
+    val host = urlHost(url).lowercase()
+    if (host.isBlank()) return 1
+    bgBridgeLock.lock()
+    val count = (activeHostDownloads[host] ?: 0) + 1
+    activeHostDownloads[host] = count
+    bgBridgeLock.unlock()
+    return count
+}
+
+private fun releaseHostDownload(url: String) {
+    val host = urlHost(url).lowercase()
+    if (host.isBlank()) return
+    bgBridgeLock.lock()
+    val remaining = (activeHostDownloads[host] ?: 0) - 1
+    if (remaining <= 0) {
+        activeHostDownloads.remove(host)
+    } else {
+        activeHostDownloads[host] = remaining
+    }
+    bgBridgeLock.unlock()
+}
+
+private fun currentHostConcurrencyLimit(url: String): Int {
+    val host = urlHost(url).lowercase()
+    if (host.isBlank()) return DOWNLOAD_PARALLEL_RANGE_COUNT
+    bgBridgeLock.lock()
+    val count = activeHostDownloads[host] ?: 1
+    bgBridgeLock.unlock()
+    return if (count > 1) DOWNLOAD_FALLBACK_RANGE_COUNT else DOWNLOAD_PARALLEL_RANGE_COUNT
+}
 
 private fun retainBgBridgeTransfer() {
     bgBridgeLock.lock()
@@ -170,7 +203,8 @@ internal actual object DownloadsPlatformDownloader {
             val destinationPath = "$downloadsDirectory/${request.destinationFileName}"
             val tempPath = "$downloadsDirectory/${request.destinationFileName}.part"
             val hlsPartsPath = "$downloadsDirectory/${request.destinationFileName}.hls_parts"
-            val mp4PartsPath = "$downloadsDirectory/${request.destinationFileName}.mp4_parts"
+            val mp4PartsRelDir = "${request.destinationFileName}.mp4_parts"
+            val mp4PartsPath = "$downloadsDirectory/$mp4PartsRelDir"
 
             try {
                 DownloadSubtitles.prepare(request.item, NSURL.fileURLWithPath(destinationPath).absoluteString!!)
@@ -193,26 +227,36 @@ internal actual object DownloadsPlatformDownloader {
                     if (probe.supportsRanges && probe.totalBytes != null) {
                         val blocks = computeDownloadWorkBlocks(probe.totalBytes)
                         if (blocks.size > 1) {
-                            val multiResult = downloadMp4MultiRangeAdaptiveIos(
-                                request = request,
-                                totalBytes = probe.totalBytes,
-                                blocks = blocks,
-                                partsDir = mp4PartsPath,
-                                tempPath = tempPath,
-                                destinationPath = destinationPath,
-                                handle = handle,
-                                onProgress = onProgress,
-                            )
+                            retainHostDownload(request.sourceUrl)
+                            val multiResult = try {
+                                downloadMp4MultiRangeIos(
+                                    request = request,
+                                    totalBytes = probe.totalBytes,
+                                    blocks = blocks,
+                                    partsRelDir = mp4PartsRelDir,
+                                    partsDir = mp4PartsPath,
+                                    tempPath = tempPath,
+                                    destinationPath = destinationPath,
+                                    handle = handle,
+                                    onProgress = onProgress,
+                                )
+                            } catch (_: RangesUnsupportedOnUrlException) {
+                                // Only wipe segmented cache when the hoster actually rejects Range before any part succeeded.
+                                removePathIfExists(mp4PartsPath)
+                                null
+                            } finally {
+                                releaseHostDownload(request.sourceUrl)
+                            }
                             if (multiResult != null) {
                                 val localFileUri = NSURL.fileURLWithPath(destinationPath).absoluteString ?: "file://$destinationPath"
                                 onSuccess(localFileUri, multiResult)
                                 return@launch
                             }
-                            removePathIfExists(mp4PartsPath)
                         }
                     } else if (BackgroundDownloadBridge.host != null) {
                         val singleBgSize = downloadSingleViaBgHostIos(
                             request = request,
+                            tempRelPath = "${request.destinationFileName}.part",
                             tempPath = tempPath,
                             destinationPath = destinationPath,
                             expectedTotalBytes = probe.totalBytes,
@@ -642,7 +686,118 @@ private fun String.toLocalPath(): String? {
     return value.takeIf { it.isNotBlank() }
 }
 
-private class RangeRejectedException(val statusCode: Int) : IllegalStateException("Range rejected ($statusCode)")
+private class RangesUnsupportedOnUrlException : IllegalStateException("Server liefert keine Teilstücke")
+private class RefusalException(val statusCode: Int, val retryAfterSeconds: Int) : IllegalStateException("HTTP $statusCode")
+
+private class IosRangeCoordinator(
+    private val requestUrl: String,
+    initialRanges: List<DownloadByteRange>,
+    initiallyCompletedCount: Int,
+) {
+    private val lock = NSLock()
+    private val queue = ArrayDeque<DownloadByteRange>(initialRanges)
+    private var partsDelivered = initiallyCompletedCount > 0
+    private var runningWorkers = 0
+    private var connectionLimit = currentHostConcurrencyLimit(requestUrl)
+    private var refusedRounds = 0
+    private var waitUntilSec = 0.0
+    private var fatalError: Throwable? = null
+
+    fun registerWorker(): Boolean {
+        lock.lock()
+        try {
+            if (fatalError != null || queue.isEmpty()) return false
+            if (runningWorkers >= connectionLimit) return false
+            runningWorkers += 1
+            return true
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    fun unregisterWorker() {
+        lock.lock()
+        runningWorkers = (runningWorkers - 1).coerceAtLeast(0)
+        lock.unlock()
+    }
+
+    suspend fun takeNextOrWait(): DownloadByteRange? {
+        while (true) {
+            var sleepMs = 0L
+            lock.lock()
+            try {
+                fatalError?.let { throw it }
+                if (queue.isEmpty()) return null
+                val nowSec = NSDate().timeIntervalSince1970
+                if (nowSec < waitUntilSec) {
+                    sleepMs = (((waitUntilSec - nowSec) * 1000.0).toLong()).coerceIn(50L, 60_000L)
+                } else {
+                    return queue.removeFirst()
+                }
+            } finally {
+                lock.unlock()
+            }
+            delay(sleepMs)
+        }
+    }
+
+    fun markSuccess() {
+        lock.lock()
+        partsDelivered = true
+        refusedRounds = 0
+        lock.unlock()
+    }
+
+    /**
+     * Returns true if this extra worker should retire while surviving workers continue at lower concurrency,
+     * false if this worker should wait through the shared exponential backoff and retry.
+     */
+    fun noteRefusalAndShouldRetire(
+        block: DownloadByteRange,
+        statusCode: Int,
+        retryAfterSeconds: Int,
+    ): Boolean {
+        lock.lock()
+        try {
+            queue.addFirst(block)
+            if ((statusCode == 200 || statusCode == 416) && !partsDelivered) {
+                val err = RangesUnsupportedOnUrlException()
+                fatalError = err
+                queue.clear()
+                throw err
+            }
+
+            val othersRunning = (runningWorkers - 1).coerceAtLeast(0)
+            val hostCap = currentHostConcurrencyLimit(requestUrl)
+            connectionLimit = minOf(connectionLimit, hostCap, maxOf(1, othersRunning)).coerceAtLeast(1)
+
+            if (othersRunning > 0 && runningWorkers > connectionLimit) {
+                runningWorkers -= 1
+                return true
+            }
+
+            val nowSec = NSDate().timeIntervalSince1970
+            if (nowSec >= waitUntilSec) {
+                refusedRounds += 1
+                val maxRounds = if (shouldDowngradeRangeConcurrency(statusCode)) 6 else 3
+                if (refusedRounds >= maxRounds) {
+                    val err = IllegalStateException("HTTP $statusCode nach $refusedRounds Versuchen")
+                    fatalError = err
+                    queue.clear()
+                    throw err
+                }
+                val shift = (refusedRounds - 1).coerceIn(0, 4)
+                val basePauseMs = 1_000L shl shift
+                val retryAfterMs = retryAfterSeconds.coerceIn(0, 60).toLong() * 1_000L
+                val pauseMs = maxOf(basePauseMs, retryAfterMs)
+                waitUntilSec = nowSec + (pauseMs / 1000.0)
+            }
+            return false
+        } finally {
+            lock.unlock()
+        }
+    }
+}
 
 @OptIn(ExperimentalForeignApi::class)
 private suspend fun probeByteRangeSupportIos(
@@ -769,49 +924,11 @@ private class IosProbeDelegate : NSObject(), NSURLSessionDataDelegateProtocol {
 }
 
 @OptIn(ExperimentalForeignApi::class)
-private suspend fun downloadMp4MultiRangeAdaptiveIos(
-    request: DownloadPlatformRequest,
-    totalBytes: Long,
-    blocks: List<DownloadByteRange>,
-    partsDir: String,
-    tempPath: String,
-    destinationPath: String,
-    handle: IosDownloadsTaskHandle,
-    onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
-): Long? {
-    var concurrency = DOWNLOAD_PARALLEL_RANGE_COUNT.coerceAtMost(blocks.size)
-    while (true) {
-        try {
-            return downloadMp4MultiRangeIos(
-                request = request,
-                totalBytes = totalBytes,
-                ranges = blocks,
-                concurrency = concurrency,
-                partsDir = partsDir,
-                tempPath = tempPath,
-                destinationPath = destinationPath,
-                handle = handle,
-                onProgress = onProgress,
-            )
-        } catch (rejected: RangeRejectedException) {
-            val nextTier = if (rejected.statusCode != 200 && shouldDowngradeRangeConcurrency(rejected.statusCode)) {
-                nextConcurrencyTier(concurrency)
-            } else {
-                null
-            }
-            if (nextTier == null) return null
-            concurrency = nextTier.coerceAtMost(blocks.size)
-            delay(500L)
-        }
-    }
-}
-
-@OptIn(ExperimentalForeignApi::class)
 private suspend fun downloadMp4MultiRangeIos(
     request: DownloadPlatformRequest,
     totalBytes: Long,
-    ranges: List<DownloadByteRange>,
-    concurrency: Int,
+    blocks: List<DownloadByteRange>,
+    partsRelDir: String,
     partsDir: String,
     tempPath: String,
     destinationPath: String,
@@ -832,13 +949,15 @@ private suspend fun downloadMp4MultiRangeIos(
     )
     writeSmallTextIos(metaPath, "$totalBytes\n")
 
-    val chunkBytes = LongArray(ranges.size)
-    val pendingRanges = ArrayList<DownloadByteRange>(ranges.size)
-    for (range in ranges) {
+    val chunkBytes = LongArray(blocks.size)
+    val pendingRanges = ArrayList<DownloadByteRange>(blocks.size)
+    var completedAlready = 0
+    for (range in blocks) {
         val partPath = "$partsDir/part_${range.index}.bin"
         val existingSize = fileSizeOrNull(partPath)?.coerceAtLeast(0L) ?: 0L
         if (existingSize == range.length) {
             chunkBytes[range.index] = existingSize
+            completedAlready += 1
         } else if (existingSize > range.length) {
             removePathIfExists(partPath)
             chunkBytes[range.index] = 0L
@@ -870,12 +989,17 @@ private suspend fun downloadMp4MultiRangeIos(
     }
     reportCombinedProgress(force = true)
 
+    val coordinator = IosRangeCoordinator(
+        requestUrl = request.sourceUrl,
+        initialRanges = pendingRanges,
+        initiallyCompletedCount = completedAlready,
+    )
+    val initialConcurrency = currentHostConcurrencyLimit(request.sourceUrl).coerceAtMost(pendingRanges.size.coerceAtLeast(1))
     val bgHost = BackgroundDownloadBridge.host
     if (bgHost != null && pendingRanges.isNotEmpty()) {
         retainBgBridgeTransfer()
         val activeIdsLock = NSLock()
         val activeTransferIds = HashSet<String>()
-        var queueIndex = 0
         handle.attachCleanup {
             activeIdsLock.lock()
             val ids = activeTransferIds.toList()
@@ -883,83 +1007,102 @@ private suspend fun downloadMp4MultiRangeIos(
             ids.forEach { id -> bgHost.cancelTransfer(id) }
         }
         try {
-            val workers = concurrency.coerceAtMost(pendingRanges.size)
-            (0 until workers).map {
+            (0 until initialConcurrency).map {
                 async(Dispatchers.Default) {
-                    while (true) {
-                        ensureActive()
-                        val block = activeIdsLock.let {
-                            it.lock()
-                            try {
-                                if (queueIndex >= pendingRanges.size) null else pendingRanges[queueIndex++]
-                            } finally {
-                                it.unlock()
-                            }
-                        } ?: break
-                        val partPath = "$partsDir/part_${block.index}.bin"
-                        val existing = fileSizeOrNull(partPath)?.coerceAtLeast(0L) ?: 0L
-                        if (existing >= block.length) continue
-                        if (existing > 0L) removePathIfExists(partPath)
-
-                        val transferId = "${request.item.id}_blk_${block.index}"
-                        var lastErr: Throwable? = null
-                        var ok = false
-                        for (attempt in 0 until 3) {
+                    if (!coordinator.registerWorker()) return@async
+                    var retired = false
+                    try {
+                        while (true) {
                             ensureActive()
-                            try {
-                                val headers = HashMap<String, String>()
-                                request.sourceHeaders.forEach { (k, v) ->
-                                    if (k.isNotBlank() && v.isNotBlank() && !k.equals("Range", ignoreCase = true)) {
-                                        headers[k] = v
-                                    }
-                                }
-                                headers["Range"] = "bytes=${block.start}-${block.endInclusive}"
-                                activeIdsLock.lock()
-                                activeTransferIds += transferId
-                                activeIdsLock.unlock()
+                            val block = coordinator.takeNextOrWait() ?: break
+                            val relPath = "$partsRelDir/part_${block.index}.bin"
+                            val partPath = "$partsDir/part_${block.index}.bin"
+                            val existing = fileSizeOrNull(partPath)?.coerceAtLeast(0L) ?: 0L
+                            if (existing >= block.length) {
+                                coordinator.markSuccess()
+                                continue
+                            }
+                            if (existing > 0L) removePathIfExists(partPath)
+
+                            val transferId = "${request.item.id}_blk_${block.index}"
+                            var lastErr: Throwable? = null
+                            var completedBlock = false
+                            var workerRetired = false
+                            for (attempt in 0 until 3) {
+                                ensureActive()
                                 try {
-                                    awaitSwiftBgTransfer(
-                                        host = bgHost,
-                                        transferId = transferId,
-                                        url = request.sourceUrl,
-                                        headers = headers,
-                                        destinationPath = partPath,
-                                        expectedBytes = block.length,
-                                        onProgress = { written ->
-                                            progressLock.lock()
-                                            chunkBytes[block.index] = written
-                                            progressLock.unlock()
-                                            reportCombinedProgress(force = false)
-                                        },
-                                    )
-                                } finally {
+                                    val headers = HashMap<String, String>()
+                                    request.sourceHeaders.forEach { (k, v) ->
+                                        if (k.isNotBlank() && v.isNotBlank() && !k.equals("Range", ignoreCase = true)) {
+                                            headers[k] = v
+                                        }
+                                    }
+                                    headers["Range"] = "bytes=${block.start}-${block.endInclusive}"
                                     activeIdsLock.lock()
-                                    activeTransferIds -= transferId
+                                    activeTransferIds += transferId
                                     activeIdsLock.unlock()
+                                    try {
+                                        awaitSwiftBgTransfer(
+                                            host = bgHost,
+                                            transferId = transferId,
+                                            url = request.sourceUrl,
+                                            headers = headers,
+                                            relativeDestinationPath = relPath,
+                                            expectedBytes = block.length,
+                                            onProgress = { written ->
+                                                progressLock.lock()
+                                                chunkBytes[block.index] = written
+                                                progressLock.unlock()
+                                                reportCombinedProgress(force = false)
+                                            },
+                                        )
+                                    } finally {
+                                        activeIdsLock.lock()
+                                        activeTransferIds -= transferId
+                                        activeIdsLock.unlock()
+                                    }
+                                    progressLock.lock()
+                                    chunkBytes[block.index] = block.length
+                                    progressLock.unlock()
+                                    reportCombinedProgress(force = false)
+                                    coordinator.markSuccess()
+                                    completedBlock = true
+                                    break
+                                } catch (refusal: RefusalException) {
+                                    removePathIfExists(partPath)
+                                    progressLock.lock()
+                                    chunkBytes[block.index] = 0L
+                                    progressLock.unlock()
+                                    val shouldRetire = coordinator.noteRefusalAndShouldRetire(
+                                        block = block,
+                                        statusCode = refusal.statusCode,
+                                        retryAfterSeconds = refusal.retryAfterSeconds,
+                                    )
+                                    if (shouldRetire) {
+                                        retired = true
+                                        workerRetired = true
+                                    }
+                                    completedBlock = true
+                                    break
+                                } catch (cancelled: CancellationException) {
+                                    bgHost.cancelTransfer(transferId)
+                                    throw cancelled
+                                } catch (err: Throwable) {
+                                    lastErr = err
+                                    removePathIfExists(partPath)
+                                    progressLock.lock()
+                                    chunkBytes[block.index] = 0L
+                                    progressLock.unlock()
+                                    if (attempt < 2) delay(400L * (attempt + 1))
                                 }
-                                progressLock.lock()
-                                chunkBytes[block.index] = block.length
-                                progressLock.unlock()
-                                reportCombinedProgress(force = false)
-                                ok = true
-                                break
-                            } catch (rejected: RangeRejectedException) {
-                                throw rejected
-                            } catch (cancelled: CancellationException) {
-                                bgHost.cancelTransfer(transferId)
-                                throw cancelled
-                            } catch (err: Throwable) {
-                                lastErr = err
-                                removePathIfExists(partPath)
-                                progressLock.lock()
-                                chunkBytes[block.index] = 0L
-                                progressLock.unlock()
-                                if (attempt < 2) delay(400L * (attempt + 1))
+                            }
+                            if (workerRetired) break
+                            if (!completedBlock) {
+                                throw lastErr ?: IllegalStateException(runBlocking { getString(Res.string.download_failed) })
                             }
                         }
-                        if (!ok) {
-                            throw lastErr ?: IllegalStateException(runBlocking { getString(Res.string.download_failed) })
-                        }
+                    } finally {
+                        if (!retired) coordinator.unregisterWorker()
                     }
                 }
             }.awaitAll()
@@ -975,7 +1118,7 @@ private suspend fun downloadMp4MultiRangeIos(
             allowsCellularAccess = true
             allowsExpensiveNetworkAccess = true
             allowsConstrainedNetworkAccess = true
-            HTTPMaximumConnectionsPerHost = (concurrency * 2).convert()
+            HTTPMaximumConnectionsPerHost = (initialConcurrency * 2).convert()
         }
         val delegate = IosMultiRangeSessionDelegate(
             onBytes = { index, totalChunkBytes ->
@@ -996,33 +1139,43 @@ private suspend fun downloadMp4MultiRangeIos(
         }
 
         try {
-            val queueLock = NSLock()
-            var queueIndex = 0
-            val workers = concurrency.coerceAtMost(pendingRanges.size)
-            (0 until workers).map {
+            (0 until initialConcurrency).map {
                 async(Dispatchers.Default) {
-                    while (true) {
-                        ensureActive()
-                        queueLock.lock()
-                        val block = if (queueIndex >= pendingRanges.size) null else pendingRanges[queueIndex++]
-                        queueLock.unlock()
-                        if (block == null) break
-                        downloadOneRangeChunkWithRetryIos(
-                            session = session,
-                            delegate = delegate,
-                            request = request,
-                            range = block,
-                            partPath = "$partsDir/part_${block.index}.bin",
-                        )
+                    if (!coordinator.registerWorker()) return@async
+                    var retired = false
+                    try {
+                        while (true) {
+                            ensureActive()
+                            val block = coordinator.takeNextOrWait() ?: break
+                            try {
+                                downloadOneRangeChunkWithRetryIos(
+                                    session = session,
+                                    delegate = delegate,
+                                    request = request,
+                                    range = block,
+                                    partPath = "$partsDir/part_${block.index}.bin",
+                                )
+                                coordinator.markSuccess()
+                            } catch (refusal: RefusalException) {
+                                val shouldRetire = coordinator.noteRefusalAndShouldRetire(
+                                    block = block,
+                                    statusCode = refusal.statusCode,
+                                    retryAfterSeconds = refusal.retryAfterSeconds,
+                                )
+                                if (shouldRetire) {
+                                    retired = true
+                                    break
+                                }
+                            }
+                        }
+                    } finally {
+                        if (!retired) coordinator.unregisterWorker()
                     }
                 }
             }.awaitAll()
-        } catch (rejected: RangeRejectedException) {
-            delegate.cancelAll()
-            session.invalidateAndCancel()
-            throw rejected
         } finally {
             handle.attachCleanup { }
+            delegate.cancelAll()
             session.finishTasksAndInvalidate()
         }
     }
@@ -1035,7 +1188,7 @@ private suspend fun downloadMp4MultiRangeIos(
         ?: error(runBlocking { getString(Res.string.downloads_error_open_partial_file_failed) })
     val ioBuffer = ByteArray(512 * 1024)
     try {
-        for (range in ranges) {
+        for (range in blocks) {
             ensureActive()
             val partPath = "$partsDir/part_${range.index}.bin"
             copyFileStreamedIos(partPath, out, ioBuffer)
@@ -1061,6 +1214,7 @@ private suspend fun downloadMp4MultiRangeIos(
 @OptIn(ExperimentalForeignApi::class)
 private suspend fun downloadSingleViaBgHostIos(
     request: DownloadPlatformRequest,
+    tempRelPath: String,
     tempPath: String,
     destinationPath: String,
     expectedTotalBytes: Long?,
@@ -1083,7 +1237,7 @@ private suspend fun downloadSingleViaBgHostIos(
             transferId = transferId,
             url = request.sourceUrl,
             headers = headers,
-            destinationPath = tempPath,
+            relativeDestinationPath = tempRelPath,
             expectedBytes = -1L,
             onProgress = { written -> onProgress(written, expectedTotalBytes) },
         )
@@ -1113,7 +1267,7 @@ private suspend fun awaitSwiftBgTransfer(
     transferId: String,
     url: String,
     headers: Map<String, String>,
-    destinationPath: String,
+    relativeDestinationPath: String,
     expectedBytes: Long,
     onProgress: (Long) -> Unit,
 ) {
@@ -1123,11 +1277,11 @@ private suspend fun awaitSwiftBgTransfer(
             onProgress(bytesWritten)
         }
 
-        override fun onComplete(success: Boolean, statusCode: Int, errorMessage: String?) {
+        override fun onComplete(success: Boolean, statusCode: Int, retryAfterSeconds: Int, errorMessage: String?) {
             if (success) {
                 deferred.complete(Unit)
             } else if (expectedBytes > 0L && (statusCode == 200 || shouldDowngradeRangeConcurrency(statusCode))) {
-                deferred.completeExceptionally(RangeRejectedException(statusCode))
+                deferred.completeExceptionally(RefusalException(statusCode, retryAfterSeconds))
             } else {
                 deferred.completeExceptionally(
                     IllegalStateException(errorMessage ?: "HTTP $statusCode"),
@@ -1140,7 +1294,7 @@ private suspend fun awaitSwiftBgTransfer(
         transferId = transferId,
         url = url,
         headersJson = headersJson,
-        destinationPath = destinationPath,
+        relativeDestinationPath = relativeDestinationPath,
         expectedBytes = expectedBytes,
         callback = callback,
     )
@@ -1198,8 +1352,8 @@ private suspend fun downloadOneRangeChunkWithRetryIos(
                 throw cancelled
             }
             return
-        } catch (rejected: RangeRejectedException) {
-            throw rejected
+        } catch (refusal: RefusalException) {
+            throw refusal
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -1218,10 +1372,13 @@ private class IosMultiRangeChunkTransfer(
     val expectedLength: Long,
     val completion: CompletableDeferred<Unit> = CompletableDeferred(),
 ) {
+    val fileLock = NSLock()
     var statusCode: Int = 200
     var outputFile: CPointer<FILE>? = null
     var writtenThisRequest: Long = 0L
     var fileError: Throwable? = null
+    var cancelled: Boolean = false
+    var isFileClosed: Boolean = false
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -1256,8 +1413,9 @@ private class IosMultiRangeSessionDelegate(
         transfers.clear()
         lock.unlock()
         snapshot.forEach { t ->
-            t.outputFile?.let { fclose(it) }
-            t.outputFile = null
+            t.fileLock.lock()
+            t.cancelled = true
+            t.fileLock.unlock()
             t.completion.cancel()
         }
     }
@@ -1269,7 +1427,9 @@ private class IosMultiRangeSessionDelegate(
         completionHandler: (Long) -> Unit,
     ) {
         val taskId = dataTask.taskIdentifier.toLong()
-        val code = (didReceiveResponse as? NSHTTPURLResponse)?.statusCode?.toInt() ?: 200
+        val http = didReceiveResponse as? NSHTTPURLResponse
+        val code = http?.statusCode?.toInt() ?: 200
+        val retryAfter = http?.valueForHTTPHeaderField("Retry-After")?.trim()?.toIntOrNull() ?: -1
         lock.lock()
         val transfer = transfers[taskId]
         lock.unlock()
@@ -1277,25 +1437,34 @@ private class IosMultiRangeSessionDelegate(
             completionHandler(0L)
             return
         }
-        transfer.statusCode = code
-        if (code != 206) {
-            if (code == 200 || shouldDowngradeRangeConcurrency(code)) {
-                transfer.fileError = RangeRejectedException(code)
-            } else {
-                transfer.fileError = IllegalStateException(runBlocking { getString(Res.string.network_request_failed_http, code) })
+        transfer.fileLock.lock()
+        try {
+            if (transfer.cancelled) {
+                completionHandler(0L)
+                return
             }
-            completionHandler(0L)
-            return
+            transfer.statusCode = code
+            if (code != 206) {
+                if (code == 200 || shouldDowngradeRangeConcurrency(code)) {
+                    transfer.fileError = RefusalException(code, retryAfter)
+                } else {
+                    transfer.fileError = IllegalStateException(runBlocking { getString(Res.string.network_request_failed_http, code) })
+                }
+                completionHandler(0L)
+                return
+            }
+            val mode = if (transfer.existingBytes > 0L) "ab" else "wb"
+            val file = fopen(transfer.partPath, mode)
+            if (file == null) {
+                transfer.fileError = IllegalStateException(runBlocking { getString(Res.string.downloads_error_open_partial_file_failed) })
+                completionHandler(0L)
+                return
+            }
+            transfer.outputFile = file
+            completionHandler(1L)
+        } finally {
+            transfer.fileLock.unlock()
         }
-        val mode = if (transfer.existingBytes > 0L) "ab" else "wb"
-        val file = fopen(transfer.partPath, mode)
-        if (file == null) {
-            transfer.fileError = IllegalStateException(runBlocking { getString(Res.string.downloads_error_open_partial_file_failed) })
-            completionHandler(0L)
-            return
-        }
-        transfer.outputFile = file
-        completionHandler(1L)
     }
 
     override fun URLSession(
@@ -1307,19 +1476,30 @@ private class IosMultiRangeSessionDelegate(
         lock.lock()
         val transfer = transfers[taskId]
         lock.unlock()
-        if (transfer == null || transfer.fileError != null) return
-        val file = transfer.outputFile ?: return
-        val remainingAllowed = (transfer.expectedLength - (transfer.existingBytes + transfer.writtenThisRequest)).coerceAtLeast(0L)
-        val rawLength = didReceiveData.length.toLong()
-        val toWrite = minOf(rawLength, remainingAllowed)
-        if (toWrite > 0L) {
-            val wrote = fwrite(didReceiveData.bytes, 1.convert(), toWrite.convert(), file).toLong()
-            if (wrote != toWrite) {
-                transfer.fileError = IllegalStateException(runBlocking { getString(Res.string.downloads_error_write_partial_file_failed) })
-                return
+        if (transfer == null) return
+
+        var updatedBytes: Long? = null
+        transfer.fileLock.lock()
+        try {
+            if (transfer.cancelled || transfer.isFileClosed || transfer.fileError != null) return
+            val file = transfer.outputFile ?: return
+            val remainingAllowed = (transfer.expectedLength - (transfer.existingBytes + transfer.writtenThisRequest)).coerceAtLeast(0L)
+            val rawLength = didReceiveData.length.toLong()
+            val toWrite = minOf(rawLength, remainingAllowed)
+            if (toWrite > 0L) {
+                val wrote = fwrite(didReceiveData.bytes, 1.convert(), toWrite.convert(), file).toLong()
+                if (wrote != toWrite) {
+                    transfer.fileError = IllegalStateException(runBlocking { getString(Res.string.downloads_error_write_partial_file_failed) })
+                    return
+                }
+                transfer.writtenThisRequest += wrote
+                updatedBytes = transfer.existingBytes + transfer.writtenThisRequest
             }
-            transfer.writtenThisRequest += wrote
-            onBytes(transfer.chunkIndex, transfer.existingBytes + transfer.writtenThisRequest)
+        } finally {
+            transfer.fileLock.unlock()
+        }
+        if (updatedBytes != null) {
+            onBytes(transfer.chunkIndex, updatedBytes)
         }
     }
 
@@ -1334,13 +1514,24 @@ private class IosMultiRangeSessionDelegate(
         lock.unlock()
         if (transfer == null) return
 
-        transfer.outputFile?.let { file ->
-            fflush(file)
-            fclose(file)
+        val err: Throwable?
+        val actualBytes: Long
+        transfer.fileLock.lock()
+        try {
+            if (!transfer.isFileClosed) {
+                transfer.outputFile?.let { file ->
+                    fflush(file)
+                    fclose(file)
+                }
+                transfer.outputFile = null
+                transfer.isFileClosed = true
+            }
+            err = transfer.fileError
+            actualBytes = transfer.existingBytes + transfer.writtenThisRequest
+        } finally {
+            transfer.fileLock.unlock()
         }
-        transfer.outputFile = null
 
-        val err = transfer.fileError
         if (err != null) {
             transfer.completion.completeExceptionally(err)
             return
@@ -1349,7 +1540,6 @@ private class IosMultiRangeSessionDelegate(
             transfer.completion.completeExceptionally(IllegalStateException(didCompleteWithError.localizedDescription))
             return
         }
-        val actualBytes = transfer.existingBytes + transfer.writtenThisRequest
         if (actualBytes < transfer.expectedLength) {
             transfer.completion.completeExceptionally(
                 IllegalStateException("Unvollständiges Teilstück ${transfer.chunkIndex} ($actualBytes/${transfer.expectedLength})"),

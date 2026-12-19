@@ -454,14 +454,12 @@ object DownloadsRepository {
         ) + if (partIndex > 1) "|p$partIndex" else ""
 
         var replacedExisting = false
-        val currentItems = _uiState.value.items.toMutableList()
-        val existing = currentItems.firstOrNull { it.logicalContentKey == logicalKey }
+        val existing = _uiState.value.items.firstOrNull { it.logicalContentKey == logicalKey }
         if (existing != null) {
             replacedExisting = true
             activeHandles.remove(existing.id)?.cancel()
             DownloadsPlatformDownloader.removeFile(playableLocalFileUri(existing) ?: existing.localFileUri)
             DownloadsPlatformDownloader.removePartialFile(existing.fileName)
-            currentItems.removeAll { it.id == existing.id }
         }
 
         val downloadId = nextDownloadId(now)
@@ -527,10 +525,9 @@ object DownloadsRepository {
             updatedAtEpochMs = now,
         )
 
-        currentItems.add(0, item)
-        publish(currentItems)
+        publish { items -> listOf(item) + items.filterNot { it.id == existing?.id } }
         persist()
-        if (item.status == DownloadStatus.Downloading) startDownload(item)
+        if (item.status == DownloadStatus.Downloading) startDownload(item) else pumpQueue()
         downloadArtwork(item)
 
         return if (replacedExisting) {
@@ -585,12 +582,26 @@ object DownloadsRepository {
      * WatchParty: starts up to [DOWNLOAD_QUEUE_CONCURRENCY] queued downloads at a time (oldest first).
      * Called after every change, on app start and when the app comes back to the foreground.
      */
-    private var pumping = false
+    private val pumping = MutableStateFlow(false)
+    private val pumpRequests = MutableStateFlow(0)
 
     fun pumpQueue() {
-        if (!hasLoaded || pumping) return
-        pumping = true
-        try {
+        if (!hasLoaded) return
+        // two downloads can end at the same moment: the second call is not lost, the first one looks again
+        pumpRequests.update { it + 1 }
+        while (pumping.compareAndSet(expect = false, update = true)) {
+            val seen = pumpRequests.value
+            try {
+                pumpQueueOnce()
+            } finally {
+                pumping.value = false
+            }
+            if (pumpRequests.value == seen) return
+        }
+    }
+
+    private fun pumpQueueOnce() {
+        run {
             val items = _uiState.value.items
             val running = items.filter { it.status == DownloadStatus.Downloading }
             running.filter { it.id !in activeHandles }.forEach { startDownload(it) }
@@ -607,8 +618,6 @@ object DownloadsRepository {
                 startDownload(started)
                 runningCount += 1
             }
-        } finally {
-            pumping = false
         }
     }
 
@@ -650,7 +659,7 @@ object DownloadsRepository {
         DownloadsPlatformDownloader.removePartialFile(item.fileName)
         removeArtwork(item)
 
-        publish(_uiState.value.items.filterNot { it.id == downloadId })
+        publish { items -> items.filterNot { it.id == downloadId } }
         persist()
         pumpQueue()
     }
@@ -871,37 +880,27 @@ object DownloadsRepository {
     }
 
     private fun mutateItem(downloadId: String, transform: (DownloadItem) -> DownloadItem) {
-        var changed = false
-        val updated = _uiState.value.items.map { item ->
-            if (item.id == downloadId) {
-                changed = true
-                transform(item)
-            } else {
-                item
-            }
-        }
-
-        if (changed) {
-            publish(updated)
-            persist()
-        }
+        if (_uiState.value.items.none { it.id == downloadId }) return
+        publish { items -> items.map { if (it.id == downloadId) transform(it) else it } }
+        persist()
     }
 
     private fun replaceItem(item: DownloadItem) {
-        val updated = _uiState.value.items.map { existing ->
-            if (existing.id == item.id) item else existing
-        }
-        publish(updated)
+        publish { items -> items.map { if (it.id == item.id) item else it } }
     }
 
-    private fun publish(items: List<DownloadItem>) {
-        val previousStatuses = _uiState.value.items.associate { it.id to it.status }
+    /** Several downloads report from their own threads: [transform] always gets the newest list, no change is lost. */
+    private fun publish(transform: (List<DownloadItem>) -> List<DownloadItem>) {
+        var previous: DownloadsUiState
+        var items: List<DownloadItem>
+        do {
+            previous = _uiState.value
+            items = transform(previous.items)
+        } while (!_uiState.compareAndSet(previous, DownloadsUiState(items)))
+        val previousStatuses = previous.items.associate { it.id to it.status }
         if (items.any { it.status == DownloadStatus.Completed && previousStatuses[it.id].let { status -> status != null && status != DownloadStatus.Completed } }) {
             _hasUnseenCompleted.value = true
         }
-        _uiState.value = DownloadsUiState(
-            items = items,
-        )
         notifyLiveStatusPlatform()
     }
 
