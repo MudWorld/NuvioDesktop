@@ -184,16 +184,33 @@ fun SkipIntroButton(
     }
 }
 
+internal enum class SkipButtonLabelKind {
+    INTRO,
+    OUTRO,
+    RECAP,
+    MOVIE_CREDITS,
+    TO_POST_CREDITS,
+    GENERIC,
+}
+
+internal fun resolveSkipButtonLabelKind(type: String?, skipsToPostCredits: Boolean): SkipButtonLabelKind =
+    when (type?.trim()?.lowercase()) {
+        "intro", "op", "opening", "mixed-op" -> SkipButtonLabelKind.INTRO
+        "outro", "ed", "ending", "mixed-ed", "credits" ->
+            if (skipsToPostCredits) SkipButtonLabelKind.TO_POST_CREDITS else SkipButtonLabelKind.OUTRO
+        "recap" -> SkipButtonLabelKind.RECAP
+        "movie-credits" ->
+            if (skipsToPostCredits) SkipButtonLabelKind.TO_POST_CREDITS else SkipButtonLabelKind.MOVIE_CREDITS
+        else -> SkipButtonLabelKind.GENERIC
+    }
+
 @Composable
 private fun skipLabel(type: String?, skipsToPostCredits: Boolean): String =
-    when (type?.lowercase()) {
-        "intro", "op", "mixed-op" -> stringResource(Res.string.player_skip_intro)
-        "outro", "ed", "mixed-ed", "credits" -> stringResource(
-            if (skipsToPostCredits) Res.string.player_skip_to_post_credits else Res.string.player_skip_outro,
-        )
-        "recap" -> stringResource(Res.string.player_skip_recap)
-        "movie-credits" -> stringResource(
-            if (skipsToPostCredits) Res.string.player_skip_to_post_credits else Res.string.player_skip_movie_credits,
-        )
-        else -> stringResource(Res.string.player_skip)
+    when (resolveSkipButtonLabelKind(type, skipsToPostCredits)) {
+        SkipButtonLabelKind.INTRO -> stringResource(Res.string.player_skip_intro)
+        SkipButtonLabelKind.OUTRO -> stringResource(Res.string.player_skip_outro)
+        SkipButtonLabelKind.RECAP -> stringResource(Res.string.player_skip_recap)
+        SkipButtonLabelKind.MOVIE_CREDITS -> stringResource(Res.string.player_skip_movie_credits)
+        SkipButtonLabelKind.TO_POST_CREDITS -> stringResource(Res.string.player_skip_to_post_credits)
+        SkipButtonLabelKind.GENERIC -> stringResource(Res.string.player_skip)
     }
