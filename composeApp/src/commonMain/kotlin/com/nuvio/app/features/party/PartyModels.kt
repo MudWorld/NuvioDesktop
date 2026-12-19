@@ -77,6 +77,11 @@ internal fun isShareableStreamUrl(url: String): Boolean = SHAREABLE_URL.contains
 
 private val SHAREABLE_URL = Regex("^https?://(?!localhost|127\\.|0\\.0\\.0\\.0|\\[::1])[^\\s/]+", RegexOption.IGNORE_CASE)
 
+internal const val PARTY_LOBBY_META_ID = "watchparty:lobby"
+
+/** True while the party waits in its lobby and the host has not started a title yet. */
+internal fun PartyMedia.isLobby(): Boolean = metaId == PARTY_LOBBY_META_ID
+
 internal fun partyMediaKey(metaType: String, metaId: String, season: Int?, episode: Int?): String =
     listOf(metaType.lowercase(), metaId, season?.toString().orEmpty(), episode?.toString().orEmpty())
         .joinToString("|")

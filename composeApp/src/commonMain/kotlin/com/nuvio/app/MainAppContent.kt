@@ -141,8 +141,10 @@ import com.nuvio.app.features.membership.MemberAccessRepository
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.party.PartyMedia
+import com.nuvio.app.features.party.isLobby
 import com.nuvio.app.features.friends.toFriendMedia
 import com.nuvio.app.features.party.PartyError
+import com.nuvio.app.features.party.PartyEvent
 import com.nuvio.app.features.party.PartyRepository
 import com.nuvio.app.features.party.messageRes
 import com.nuvio.app.features.party.PartyScreen
@@ -1139,8 +1141,14 @@ internal fun MainAppContent(
             )
         }
 
+        val openedPartyKey = remember { arrayOfNulls<String>(1) }
+
         fun openPartyMedia(media: PartyMedia) {
+            // The lobby has nothing to play yet: the host's first title opens by itself.
+            if (media.isLobby()) return
+            openedPartyKey[0] = media.key
             if (navController.currentRoute is PlayerRoute) navController.popBackStack()
+            if (navController.currentRoute is StreamRoute) navController.popBackStack()
             val resumePositionMs = PartyRepository.playback.value
                 ?.takeIf { it.mediaKey == null || it.mediaKey == media.key }
                 ?.let { PartySync.expectedPositionMs(it, PartyRepository.nowMs()) }
@@ -1268,6 +1276,12 @@ internal fun MainAppContent(
             if (!ownsAppRuntime) return@LaunchedEffect
             PartyRepository.events.collect { event ->
                 NuvioToastController.show(event.message())
+                if (event !is PartyEvent.MediaChanged) return@collect
+                if (!PartySync.guestFollows(PartyRepository.state.value.party, event.media)) return@collect
+                // An open player follows by itself, see handlePartyMediaChange.
+                val route = navController.currentRoute
+                val alreadyOpening = route is StreamRoute && openedPartyKey[0] == event.media.key
+                if (route !is PlayerRoute && !alreadyOpening) openPartyMedia(event.media)
             }
         }
 
