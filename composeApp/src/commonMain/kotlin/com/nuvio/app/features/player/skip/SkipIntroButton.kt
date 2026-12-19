@@ -8,14 +8,18 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import nuvio.composeapp.generated.resources.Res
@@ -45,6 +49,11 @@ import nuvio.composeapp.generated.resources.player_skip_recap
 import nuvio.composeapp.generated.resources.player_skip_movie_credits
 import nuvio.composeapp.generated.resources.player_skip_to_post_credits
 import org.jetbrains.compose.resources.stringResource
+
+private val SkipChipShape = RoundedCornerShape(10.dp)
+private val SkipChipHeight = 38.dp
+private val SkipChipTouchMinHeight = 44.dp
+private val SkipChipContainer = Color(0xDA1C1C20)
 
 @Composable
 fun SkipIntroButton(
@@ -107,48 +116,69 @@ fun SkipIntroButton(
         exit = fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.8f),
         modifier = modifier,
     ) {
-        val shape = RoundedCornerShape(16.dp)
-        Column(
+        val showCountdown = !(controlsVisible || autoHidden || dismissed)
+        val remainingFraction = (1f - progress.value).coerceIn(0f, 1f)
+        val barTrackColor = if (showCountdown) Color.White.copy(alpha = 0.18f) else Color.Transparent
+        val barFillColor = if (showCountdown) Color.White.copy(alpha = 0.78f) else Color.Transparent
+        val interactionSource = remember { MutableInteractionSource() }
+
+        // Keep the visible pill slim (38.dp) while ensuring >= 44.dp touch target height on iOS.
+        Box(
             modifier = Modifier
-                .width(IntrinsicSize.Max)
-                .clip(shape)
-                .background(Color(0xFF1E1E1E).copy(alpha = 0.85f))
-                .clickable(enabled = canSkip) { onSkip() },
+                .heightIn(min = SkipChipTouchMinHeight)
+                .clickable(
+                    enabled = canSkip,
+                    interactionSource = interactionSource,
+                    indication = null,
+                ) { onSkip() },
+            contentAlignment = Alignment.Center,
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Default.SkipNext,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = skipLabel(lastType, lastSkipsToPostCredits),
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp))
-                    .background(Color.White.copy(alpha = if (controlsVisible || autoHidden || dismissed) 0f else 0.15f)),
+                    .width(IntrinsicSize.Max)
+                    .height(SkipChipHeight)
+                    .clip(SkipChipShape)
+                    .background(SkipChipContainer)
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), SkipChipShape)
+                    .indication(interactionSource, LocalIndication.current),
             ) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SkipNext,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = skipLabel(lastType, lastSkipsToPostCredits),
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.value)
-                        .height(3.dp)
-                        .background(
-                            Color(0xFF1E1E1E).copy(
-                                alpha = if (controlsVisible || autoHidden || dismissed) 0f else 0.85f,
-                            ),
-                        ),
-                )
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(barTrackColor),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(remainingFraction)
+                            .height(2.dp)
+                            .background(barFillColor),
+                    )
+                }
             }
         }
     }
