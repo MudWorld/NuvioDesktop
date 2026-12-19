@@ -106,7 +106,6 @@ internal fun PlayerScreenRuntime.rememberPartyControlsState(): PlayerControlPart
     val base = PlayerControlPartyState(
         available = available,
         panelToken = partyPanelToken,
-        switchPromptToken = partySwitchPromptToken,
         busy = partyState.busy,
         canStart = canStart,
         startNote = when {

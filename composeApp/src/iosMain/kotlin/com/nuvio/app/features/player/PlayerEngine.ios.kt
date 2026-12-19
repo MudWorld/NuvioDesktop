@@ -71,6 +71,7 @@ actual fun PlatformPlayerSurface(
     val latestOnControllerReady = rememberUpdatedState(onControllerReady)
     val latestOnSnapshot = rememberUpdatedState(onSnapshot)
     val latestOnError = rememberUpdatedState(onError)
+    val latestOnInitialPositionHandled = rememberUpdatedState(onInitialPositionHandled)
     val density = LocalDensity.current
     PlayerSettingsRepository.ensureLoaded()
     val playerSettings by PlayerSettingsRepository.uiState.collectAsStateWithLifecycle()
@@ -335,7 +336,13 @@ actual fun PlatformPlayerSurface(
             audioUrl = sourceAudioUrl,
             headersJson = encodePlaybackHeadersForBridge(sourceHeaders),
             subtitlesJson = encodeExternalSubtitlesForBridge(externalSubtitles),
+            // Open the file at the resume position. Seeking there afterwards played the beginning for a
+            // moment and then buffered a second time.
+            startPositionMs = initialPositionMs ?: 0L,
         )
+        if (initialPositionRequestKey != null && (initialPositionMs ?: 0L) > 0L) {
+            latestOnInitialPositionHandled.value(initialPositionRequestKey, true)
+        }
         if (playWhenReady) {
             bridge.play()
         } else {
