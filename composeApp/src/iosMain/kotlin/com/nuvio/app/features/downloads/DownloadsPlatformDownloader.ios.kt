@@ -727,7 +727,12 @@ private class IosRangeCoordinator(
             lock.lock()
             try {
                 fatalError?.let { throw it }
-                if (queue.isEmpty()) return null
+                if (queue.isEmpty()) {
+                    // Decrement under the same lock so another worker handling a refusal cannot
+                    // treat this exiting worker as still active and retire while re-queueing a block.
+                    runningWorkers = (runningWorkers - 1).coerceAtLeast(0)
+                    return null
+                }
                 val nowSec = NSDate().timeIntervalSince1970
                 if (nowSec < waitUntilSec) {
                     sleepMs = (((waitUntilSec - nowSec) * 1000.0).toLong()).coerceIn(50L, 60_000L)
@@ -1014,7 +1019,11 @@ private suspend fun downloadMp4MultiRangeIos(
                     try {
                         while (true) {
                             ensureActive()
-                            val block = coordinator.takeNextOrWait() ?: break
+                            val block = coordinator.takeNextOrWait()
+                            if (block == null) {
+                                retired = true
+                                break
+                            }
                             val relPath = "$partsRelDir/part_${block.index}.bin"
                             val partPath = "$partsDir/part_${block.index}.bin"
                             val existing = fileSizeOrNull(partPath)?.coerceAtLeast(0L) ?: 0L
@@ -1146,7 +1155,11 @@ private suspend fun downloadMp4MultiRangeIos(
                     try {
                         while (true) {
                             ensureActive()
-                            val block = coordinator.takeNextOrWait() ?: break
+                            val block = coordinator.takeNextOrWait()
+                            if (block == null) {
+                                retired = true
+                                break
+                            }
                             try {
                                 downloadOneRangeChunkWithRetryIos(
                                     session = session,
