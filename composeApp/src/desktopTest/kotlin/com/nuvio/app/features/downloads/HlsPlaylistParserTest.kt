@@ -85,4 +85,22 @@ class HlsPlaylistParserTest {
         val decrypted = Aes128Cbc.decrypt(encrypted, key, iv)
         assertContentEquals(plain, decrypted)
     }
+
+    @Test
+    fun findsSoundThatComesAsItsOwnStream() {
+        val master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="en",DEFAULT=NO,URI="en/index.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="de",DEFAULT=YES,URI="de/index.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="inside",NAME="de",DEFAULT=YES
+            #EXT-X-STREAM-INF:BANDWIDTH=3000,CODECS="avc1.64001f,mp4a.40.2",AUDIO="a"
+            high.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2000,AUDIO="inside"
+            middle.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1000
+            low.m3u8
+        """.trimIndent()
+        val variants = HlsPlaylistParser.parseMasterPlaylist(master, "https://cdn.example.com/v/master.m3u8")
+        assertEquals(listOf("https://cdn.example.com/v/de/index.m3u8", null, null), variants.map { it.audioUrl })
+    }
 }

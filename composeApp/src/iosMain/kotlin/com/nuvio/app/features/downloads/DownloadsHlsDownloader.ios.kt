@@ -91,26 +91,80 @@ internal suspend fun downloadHlsParallelIos(
     try {
         var playlistUrl = sourceUrl
         var playlistText = fetchTextWithRetryIos(session, delegate, playlistUrl, sourceHeaders)
+        var audio: HlsMediaPlaylist? = null
         if (HlsPlaylistParser.isMasterPlaylist(playlistText)) {
             val variants = HlsPlaylistParser.parseMasterPlaylist(playlistText, playlistUrl)
             val chosen = variants.firstOrNull() ?: error("Keine HLS-Variante gefunden")
             playlistUrl = chosen.url
             playlistText = fetchTextWithRetryIos(session, delegate, playlistUrl, sourceHeaders)
+            audio = chosen.audioUrl?.let { audioUrl ->
+                val audioText = fetchTextWithRetryIos(session, delegate, audioUrl, sourceHeaders)
+                HlsPlaylistParser.parseMediaPlaylist(audioText, audioUrl)
+            }
         }
         val media = HlsPlaylistParser.parseMediaPlaylist(playlistText, playlistUrl)
-        val segments = media.segments
-        if (segments.isEmpty()) error("HLS-Playlist enthält keine Segmente")
+        if (media.segments.isEmpty()) error("HLS-Playlist enthält keine Segmente")
 
+        val audioIndexOffset = media.segments.size
+        val segments: List<HlsSegment>
         val initPath = "$partsDir/init.seg"
-        if (media.initSegmentUrl != null && (iosFileSize(initPath) ?: 0L) <= 0L) {
-            val initBytes = fetchBytesWithRetryIos(
-                session = session,
-                delegate = delegate,
-                url = media.initSegmentUrl,
-                headers = sourceHeaders,
-                byteRange = media.initSegmentByteRange,
-            )
-            writeAtomicIos(initPath, initBytes)
+        val audioInitPath = "$partsDir/init_audio.seg"
+        var initialInitBytes = 0L
+
+        if (audio != null) {
+            if (media.initSegmentUrl == null || audio.initSegmentUrl == null || audio.segments.isEmpty()) {
+                error("Ton und Bild kommen getrennt und lassen sich bei diesem Hoster nicht zusammenfügen")
+            }
+            if ((iosFileSize(initPath) ?: 0L) <= 0L) {
+                val videoInitBytes = fetchBytesWithRetryIos(
+                    session = session,
+                    delegate = delegate,
+                    url = media.initSegmentUrl,
+                    headers = sourceHeaders,
+                    byteRange = media.initSegmentByteRange,
+                )
+                writeAtomicIos(initPath, videoInitBytes)
+            }
+            if ((iosFileSize(audioInitPath) ?: 0L) <= 0L) {
+                val audioInitBytes = fetchBytesWithRetryIos(
+                    session = session,
+                    delegate = delegate,
+                    url = audio.initSegmentUrl,
+                    headers = sourceHeaders,
+                    byteRange = audio.initSegmentByteRange,
+                )
+                writeAtomicIos(audioInitPath, audioInitBytes)
+            }
+            initialInitBytes = (iosFileSize(initPath) ?: 0L) + (iosFileSize(audioInitPath) ?: 0L)
+
+            // Interleave picture and sound segments by playing time so they sit close together in the output file.
+            val combined = ArrayList<HlsSegment>(media.segments.size + audio.segments.size)
+            var videoTime = 0.0
+            var audioTime = 0.0
+            val videoLeft = ArrayDeque(media.segments)
+            val audioLeft = ArrayDeque(audio.segments)
+            while (videoLeft.isNotEmpty() || audioLeft.isNotEmpty()) {
+                if (audioLeft.isEmpty() || (videoLeft.isNotEmpty() && videoTime <= audioTime)) {
+                    combined += videoLeft.removeFirst().also { videoTime += it.durationSec }
+                } else {
+                    combined += audioLeft.removeFirst().let { it.copy(index = audioIndexOffset + it.index) }
+                        .also { audioTime += it.durationSec }
+                }
+            }
+            segments = combined
+        } else {
+            segments = media.segments
+            if (media.initSegmentUrl != null && (iosFileSize(initPath) ?: 0L) <= 0L) {
+                val initBytes = fetchBytesWithRetryIos(
+                    session = session,
+                    delegate = delegate,
+                    url = media.initSegmentUrl,
+                    headers = sourceHeaders,
+                    byteRange = media.initSegmentByteRange,
+                )
+                writeAtomicIos(initPath, initBytes)
+            }
+            initialInitBytes = iosFileSize(initPath)?.coerceAtLeast(0L) ?: 0L
         }
 
         val keyMutex = Mutex()
@@ -127,7 +181,7 @@ internal suspend fun downloadHlsParallelIos(
         }
 
         val progressLock = NSLock()
-        var downloadedBytes = iosFileSize(initPath)?.coerceAtLeast(0L) ?: 0L
+        var downloadedBytes = initialInitBytes
         var completedCount = 0
         var lastProgressTs = 0.0
         val totalSegments = segments.size
@@ -189,24 +243,58 @@ internal suspend fun downloadHlsParallelIos(
         ensureActive()
         report(force = true)
 
-        // Assemble segments sequentially into tempPath then move atomically to destinationPath
+        // Assemble segments sequentially (merging video + separate audio via Fmp4TrackMerger when needed).
+        val merger = if (audio != null) {
+            val videoInitData = readBytesIos(initPath)?.takeIf { it.isNotEmpty() }
+                ?: error("Video-Initialisierung für Ton-Zusammenführung fehlt")
+            val audioInitData = readBytesIos(audioInitPath)?.takeIf { it.isNotEmpty() }
+                ?: error("Ton-Initialisierung für Ton-Zusammenführung fehlt")
+            try {
+                Fmp4TrackMerger(videoInitData, audioInitData)
+            } catch (err: Throwable) {
+                error("Ton und Bild ließen sich nicht zusammenfügen: ${err.message ?: "unbekannter Fehler"}")
+            }
+        } else {
+            null
+        }
+
         val out = fopen(tempPath, "wb") ?: error("Ausgabedatei konnte nicht geöffnet werden")
+        var writeSucceeded = false
         try {
-            if (media.initSegmentUrl != null) {
-                val initData = readBytesIos(initPath)
-                if (initData != null && initData.isNotEmpty()) {
-                    writeBytesToOpenFile(out, initData)
+            if (merger != null) {
+                writeBytesToOpenFile(out, merger.header)
+                for (seg in segments) {
+                    ensureActive()
+                    val segPath = "$partsDir/${iosSegmentName(seg.index)}"
+                    val segData = readBytesIos(segPath) ?: error("Fehlendes Segment ${seg.index}")
+                    val mergedChunk = try {
+                        merger.fragment(segData, isAudio = seg.index >= audioIndexOffset)
+                    } catch (err: Throwable) {
+                        error("Ton und Bild ließen sich nicht zusammenfügen: ${err.message ?: "fehlerhaftes Segment"}")
+                    }
+                    writeBytesToOpenFile(out, mergedChunk)
+                }
+            } else {
+                if (media.initSegmentUrl != null) {
+                    val initData = readBytesIos(initPath)
+                    if (initData != null && initData.isNotEmpty()) {
+                        writeBytesToOpenFile(out, initData)
+                    }
+                }
+                for (seg in segments) {
+                    ensureActive()
+                    val segPath = "$partsDir/${iosSegmentName(seg.index)}"
+                    val segData = readBytesIos(segPath) ?: error("Fehlendes Segment ${seg.index}")
+                    writeBytesToOpenFile(out, segData)
                 }
             }
-            for (seg in segments) {
-                ensureActive()
-                val segPath = "$partsDir/${iosSegmentName(seg.index)}"
-                val segData = readBytesIos(segPath) ?: error("Fehlendes Segment ${seg.index}")
-                writeBytesToOpenFile(out, segData)
-            }
             fflush(out)
+            writeSucceeded = true
         } finally {
             fclose(out)
+            if (!writeSucceeded) {
+                NSFileManager.defaultManager.removeItemAtPath(tempPath, null)
+            }
         }
 
         if (NSFileManager.defaultManager.fileExistsAtPath(destinationPath)) {
