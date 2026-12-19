@@ -112,6 +112,9 @@
     <symbol id="icon-arrow-down" viewBox="0 0 24 24">
       <path d="M13 5v11.17l4.88-4.88c.39-.39 1.03-.39 1.41 0 .39.39.39 1.02 0 1.41l-6.59 6.59c-.39.39-1.02.39-1.41 0l-6.59-6.59c-.39-.39-.39-1.02 0-1.41.39-.39 1.02-.39 1.41 0L11 16.17V5c0-.55.45-1 1-1s1 .45 1 1Z"/>
     </symbol>
+    <symbol id="icon-arrow-back" viewBox="0 0 24 24">
+      <path d="M19 11H7.83l4.88-4.88c.39-.39.39-1.03 0-1.42a.996.996 0 0 0-1.41 0l-6.59 6.59a.996.996 0 0 0 0 1.41l6.59 6.59a.996.996 0 1 0 1.41-1.41L7.83 13H19c.55 0 1-.45 1-1s-.45-1-1-1Z"/>
+    </symbol>
     <symbol id="icon-chat" viewBox="0 0 24 24">
       <path fill-rule="evenodd" d="M20 2H4c-1.1 0-2 .9-2 2v17.59c0 .89 1.08 1.34 1.71.71L6 18h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2ZM20 16H6l-2 2V4h16v12Z"/>
     </symbol>
@@ -493,9 +496,41 @@
       <section class="modal-layer player-side-modal" id="partyModal" aria-label="Watch party" hidden>
         <div class="track-panel player-side-panel party-panel">
           <div class="track-header-row">
-            <div class="track-title" id="partyPanelTitle">Watch party</div>
+            <button class="party-icon-button party-back-button" id="partyBackButton" type="button" hidden><svg><use href="#icon-arrow-back"></use></svg></button>
+            <div class="party-header-copy">
+              <div class="track-title" id="partyPanelTitle">Watch party</div>
+              <div class="party-panel-subtitle" id="partyPanelSubtitle" hidden></div>
+            </div>
             <div class="panel-actions">
+              <button class="panel-button" id="partyHeaderInviteButton" type="button" hidden>Invite</button>
               <button class="panel-button" id="partyCloseButton" type="button">Close</button>
+            </div>
+          </div>
+          <div class="party-tabs party-root-tabs" id="partyRootTabs" hidden>
+            <span class="party-tab-indicator" id="partyRootTabIndicator"></span>
+            <button class="party-tab selected" id="partyRootTabFriends" type="button" data-party-focus="rootFriends"><span class="party-tab-label">Friends</span><span class="party-unread" id="partyRootFriendsBadge" hidden><span class="party-unread-count"></span></span></button>
+            <button class="party-tab" id="partyRootTabParty" type="button" data-party-focus="rootParty"><span class="party-tab-label">Watch party</span><span class="party-live-dot" id="partyRootPartyLiveDot" hidden></span><span class="party-unread" id="partyRootPartyBadge" hidden><span class="party-unread-count"></span></span></button>
+          </div>
+          <div class="party-friends-view" id="partyFriendsView" hidden>
+            <div class="party-friends-list" id="partyFriendsList"></div>
+            <div class="party-friend-chat" id="partyFriendChat" hidden>
+              <div class="party-friend-watching" id="partyFriendWatching" hidden></div>
+              <div class="party-chat-viewport">
+                <div class="party-chat-scroll" id="partyFriendChatScroll">
+                  <div class="party-friend-older-wrap" id="partyFriendOlderWrap" hidden>
+                    <button class="party-mini-button" id="partyFriendOlderButton" type="button"></button>
+                  </div>
+                  <div class="party-chat-list" id="partyFriendChatList"></div>
+                </div>
+                <div class="party-chat-empty" id="partyFriendChatEmpty" hidden>
+                  <svg><use href="#icon-chat"></use></svg>
+                  <div class="party-chat-empty-title" id="partyFriendChatEmptyTitle"></div>
+                </div>
+              </div>
+              <div class="party-chat-composer">
+                <textarea class="party-chat-input" id="partyFriendChatInput" rows="1" maxlength="1000" autocomplete="off" spellcheck="true"></textarea>
+                <button class="party-chat-send" id="partyFriendChatSend" type="button" disabled><svg><use href="#icon-arrow-up"></use></svg></button>
+              </div>
             </div>
           </div>
           <div class="party-tabs" id="partyTabs" hidden>

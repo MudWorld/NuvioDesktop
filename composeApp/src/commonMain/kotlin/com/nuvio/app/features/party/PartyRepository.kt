@@ -71,6 +71,10 @@ object PartyRepository {
     private val _sharedStream = MutableStateFlow<PartyStream?>(null)
     val sharedStream: StateFlow<PartyStream?> = _sharedStream.asStateFlow()
 
+    private val _poll = MutableStateFlow<PartyPoll?>(null)
+    /** The poll in the waiting room, the same on every device. */
+    val poll: StateFlow<PartyPoll?> = _poll.asStateFlow()
+
     private val _enabled = MutableStateFlow(true)
     val available: StateFlow<Boolean> = combine(ServerConfigurationRepository.active, _enabled) { server, enabled ->
         server.capabilities.watchParty && enabled
@@ -179,6 +183,45 @@ object PartyRepository {
         }
     }
 
+    /** Host only: asks everybody in the waiting room what to watch. */
+    fun startPoll(options: List<PartyMedia>) {
+        scope.launch {
+            val party = _state.value.party ?: return@launch
+            if (!party.isHost || options.size !in PartyPoll.MIN_OPTIONS..PartyPoll.MAX_OPTIONS) return@launch
+            sendPoll(
+                PartyPoll(
+                    id = "${party.memberId}-${clock.nowMs()}",
+                    hostId = party.memberId,
+                    options = options.map { it.forPoll() },
+                ),
+            )
+        }
+    }
+
+    fun vote(key: String) {
+        scope.launch {
+            val party = _state.value.party ?: return@launch
+            val next = _poll.value?.withVote(party.memberId, key) ?: return@launch
+            if (party.isHost) {
+                sendPoll(next)
+                return@launch
+            }
+            _poll.value = next
+            val payload = buildJsonObject {
+                put("member_id", party.memberId)
+                put("poll_id", next.id)
+                put("key", key)
+            }
+            runCatching { channel?.send("vote", payload) }
+        }
+    }
+
+    fun endPoll() {
+        scope.launch {
+            if (_state.value.party?.isHost == true && _poll.value != null) sendPoll(null)
+        }
+    }
+
     fun shareStream(stream: PartyStream?) {
         scope.launch {
             val party = _state.value.party ?: return@launch
@@ -204,6 +247,7 @@ object PartyRepository {
                 nextPlayback(party, paused = false, positionMs = positionMs, rate = 1f, waiting = false, mediaKey = media.key, at = clock.nowMs())
                     .also { _playback.value = it }
             }
+            if (_poll.value != null) sendPoll(null)
             persistJob?.cancel()
             val snapshot = runRemote { PartyApi.update(party.id, deviceId(), media, next) }
             snapshot?.let(::applySnapshot)
@@ -299,6 +343,7 @@ object PartyRepository {
         localPresence = null
         _playback.value = null
         _sharedStream.value = null
+        _poll.value = null
         _state.value = PartyUiState()
         PartyChat.stop()
     }
@@ -338,6 +383,7 @@ object PartyRepository {
                 if (payload.string("member_id") == party.memberId) return
                 runCatching { channel?.send("status", encodePresence(ownPresence(party))) }
                 if (party.isHost && party.sharing) _sharedStream.value?.let { sendStream(it) }
+                if (party.isHost) _poll.value?.let { sendPoll(it) }
                 val current = _playback.value ?: return
                 runCatching { channel?.send("state", encodePlayback(current)) }
             }
@@ -369,6 +415,20 @@ object PartyRepository {
                     ?.takeIf { it !is JsonNull }
                     ?.let { decode(it, PartyStream.serializer()) }
                     ?.takeIf { isShareableStreamUrl(it.url) }
+            }
+            "poll" -> {
+                if (party.isHost || payload.string("member_id") != party.hostMemberId) return
+                val next = payload["poll"]?.takeIf { it !is JsonNull }?.let { decode(it, PartyPoll.serializer()) }
+                val isNew = next != null && next.id != _poll.value?.id
+                _poll.value = next
+                if (isNew) _events.tryEmit(PartyEvent.PollStarted)
+            }
+            "vote" -> {
+                val current = _poll.value ?: return
+                val memberId = payload.string("member_id") ?: return
+                if (!party.isHost || payload.string("poll_id") != current.id || party.member(memberId) == null) return
+                val next = current.withVote(memberId, payload.string("key") ?: return)
+                if (next != current) sendPoll(next)
             }
             "chat" -> PartyChat.receive(payload)
         }
@@ -411,7 +471,14 @@ object PartyRepository {
             return
         }
         val name = party.member(memberId)?.displayName
-        if (memberId == party.hostMemberId) _sharedStream.value = null
+        if (memberId == party.hostMemberId) {
+            _sharedStream.value = null
+            _poll.value = null
+        } else if (party.isHost) {
+            _poll.value?.takeIf { memberId in it.votes }?.let { current ->
+                sessionScope?.launch { sendPoll(current.copy(votes = current.votes - memberId)) }
+            }
+        }
         updateParty { current ->
             current.copy(
                 members = current.members.filterNot { it.id == memberId },
@@ -465,6 +532,7 @@ object PartyRepository {
         val changed = media.key != party.media.key
         updateParty { it.copy(media = media) }
         if (changed) {
+            _poll.value = null
             _playback.value = playback?.takeIf { it.mediaKey == null || it.mediaKey == media.key }
             if (_sharedStream.value?.mediaKey != media.key) _sharedStream.value = null
             ignoredWaiting.clear()
@@ -652,6 +720,16 @@ object PartyRepository {
     }
 
     private fun deviceId(): String = SyncClientIdentity.currentClientId()
+
+    private suspend fun sendPoll(poll: PartyPoll?) {
+        val party = _state.value.party ?: return
+        _poll.value = poll
+        val payload = buildJsonObject {
+            put("member_id", party.memberId)
+            put("poll", poll?.let { PartyApi.json.encodeToJsonElement(PartyPoll.serializer(), it) } ?: JsonNull)
+        }
+        runCatching { channel?.send("poll", payload) }
+    }
 
     private suspend fun sendStream(stream: PartyStream?) {
         val party = _state.value.party ?: return

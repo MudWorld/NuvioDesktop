@@ -148,12 +148,13 @@ internal fun rememberGuardedPopBackStack(
     route: AppRoute,
     beforePop: () -> Unit = {},
 ): () -> Unit {
-    var popHandled by remember(route) { mutableStateOf(false) }
+    var poppedAtDepth by remember(route) { mutableStateOf<Int?>(null) }
 
-    return remember(navController, route, popHandled, beforePop) {
+    return remember(navController, route, beforePop) {
         {
-            if (!popHandled && navController.currentRoute == route) {
-                popHandled = true
+            val depth = navController.routes.size
+            if (poppedAtDepth != depth && navController.currentRoute == route) {
+                poppedAtDepth = depth
                 beforePop()
                 navController.popBackStack(expectedRoute = route)
             }
@@ -207,6 +208,7 @@ internal data class AppTabActions(
     val onTestUpdateBannerClick: (() -> Unit)? = null,
     val onCollectionsSettingsClick: () -> Unit = {},
     val onWatchPartySettingsClick: () -> Unit = {},
+    val onOpenPartyMedia: ((com.nuvio.app.features.party.PartyMedia) -> Unit)? = null,
     val onFolderClick: ((collectionId: String, folderId: String) -> Unit)? = null,
     val onRequestedSettingsPageConsumed: () -> Unit = {},
     val onInitialHomeContentRendered: () -> Unit = {},

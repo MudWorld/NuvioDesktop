@@ -79,6 +79,12 @@ data class FriendActivity(
         val moved = if (paused) 0L else (serverNowMs - at).coerceIn(0L, 5 * 60_000L)
         return ((positionMs + moved).toFloat() / durationMs).coerceIn(0f, 1f)
     }
+
+    /** Full minutes until the end, at least 1, or null when the length is unknown. */
+    fun minutesLeft(serverNowMs: Long): Int? {
+        val watched = progress(serverNowMs) ?: return null
+        return (durationMs * (1.0 - watched) / 60_000.0).toInt().coerceAtLeast(1)
+    }
 }
 
 /** The title a friend watched last, and when. */

@@ -49,4 +49,8 @@
     <string name="wp_remote_open_title">Play this title there</string>
     <string name="wp_remote_stop">Stop</string>
     <string name="wp_remote_sent">Sent to %1$s</string>
+    <string name="whats_new_title">What's new in patch %1$s</string>
+    <string name="whats_new_new">New</string>
+    <string name="whats_new_fixed">Fixed</string>
+    <string name="whats_new_ok">Got it</string>
 </resources>

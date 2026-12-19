@@ -67,6 +67,8 @@ import com.nuvio.app.core.ui.DialogSurface
 import com.nuvio.app.core.ui.NuvioSurfaceCard
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.party.PartyMedia
+import com.nuvio.app.features.party.PartyRepository
 import com.nuvio.app.features.party.UnreadBadge
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
@@ -95,11 +97,16 @@ internal fun rememberFriendsBarInset(screenWidth: Dp): Dp {
 
 /** Version A: avatars with dots at the right edge, opens to the full list. */
 @Composable
-internal fun FriendsBar(onOpenMedia: (FriendMedia) -> Unit, modifier: Modifier = Modifier) {
+internal fun FriendsBar(
+    onOpenMedia: (FriendMedia) -> Unit,
+    onOpenPartyMedia: (PartyMedia) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     if (!rememberFriendsBarShown()) return
     val tokens = MaterialTheme.nuvio
     val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
     val state by FriendsRepository.state.collectAsStateWithLifecycle()
+    val partyState by PartyRepository.state.collectAsStateWithLifecycle()
     val width by animateDpAsState(
         targetValue = if (preferences.expanded) FriendsBarExpandedWidth else FriendsBarCollapsedWidth,
         animationSpec = tween(durationMillis = 200),
@@ -116,6 +123,7 @@ internal fun FriendsBar(onOpenMedia: (FriendMedia) -> Unit, modifier: Modifier =
         if (preferences.expanded) {
             FriendsPanel(
                 onOpenMedia = onOpenMedia,
+                onOpenPartyMedia = onOpenPartyMedia,
                 onClose = { FriendsSettings.update { it.copy(expanded = false) } },
                 closeIcon = Icons.Rounded.KeyboardDoubleArrowRight,
                 modifier = Modifier
@@ -124,13 +132,13 @@ internal fun FriendsBar(onOpenMedia: (FriendMedia) -> Unit, modifier: Modifier =
                     .width(FriendsBarExpandedWidth),
             )
         } else {
-            CollapsedFriends(state)
+            CollapsedFriends(state, partyActive = partyState.party != null)
         }
     }
 }
 
 @Composable
-internal fun CollapsedFriends(state: FriendsUiState) {
+internal fun CollapsedFriends(state: FriendsUiState, partyActive: Boolean = false) {
     Column(
         modifier = Modifier.fillMaxSize().padding(top = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -138,6 +146,23 @@ internal fun CollapsedFriends(state: FriendsUiState) {
         PanelIcon(Icons.Rounded.KeyboardDoubleArrowLeft, stringResource(Res.string.friends_open), {
             FriendsPanelController.show(FriendsPage.List, inBar = true)
         })
+        if (partyActive) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.nuvio.colors.success.copy(alpha = 0.16f))
+                    .clickable { FriendsPanelController.show(FriendsPage.Party, inBar = true) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = "WP",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.nuvio.colors.success,
+                )
+            }
+        }
         val waiting = state.incoming.size + state.invites.size
         if (waiting > 0) {
             Box(modifier = Modifier.padding(top = 4.dp).clickable { FriendsPanelController.show(FriendsPage.List, inBar = true) }) {
@@ -173,7 +198,12 @@ internal fun CollapsedFriends(state: FriendsUiState) {
  * still opens where there is no bar, for example from a notification on a title page.
  */
 @Composable
-internal fun FriendsWindow(barVisible: Boolean, onOpenMedia: (FriendMedia) -> Unit, modifier: Modifier = Modifier) {
+internal fun FriendsWindow(
+    barVisible: Boolean,
+    onOpenMedia: (FriendMedia) -> Unit,
+    onOpenPartyMedia: (PartyMedia) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     val available by FriendsRepository.available.collectAsStateWithLifecycle()
     val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
     val open by FriendsPanelController.windowOpen.collectAsStateWithLifecycle()
@@ -185,6 +215,7 @@ internal fun FriendsWindow(barVisible: Boolean, onOpenMedia: (FriendMedia) -> Un
         if (open) {
             FriendsPanel(
                 onOpenMedia = onOpenMedia,
+                onOpenPartyMedia = onOpenPartyMedia,
                 onClose = { FriendsPanelController.windowOpen.value = false },
                 closeIcon = Icons.Rounded.ExpandMore,
                 modifier = Modifier

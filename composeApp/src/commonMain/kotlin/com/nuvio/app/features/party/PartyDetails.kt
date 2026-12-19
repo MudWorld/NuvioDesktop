@@ -100,6 +100,7 @@ internal fun PartyOverview(
     ringColor: Color,
     onRemove: (PartyMember) -> Unit,
     selfBehindMs: Long? = null,
+    tiles: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
@@ -134,6 +135,7 @@ internal fun PartyOverview(
             onRemove = { memberToRemove = it },
             onInvite = copyInvite,
             selfBehindMs = selfBehindMs,
+            tiles = tiles,
         )
     }
 
@@ -235,6 +237,7 @@ private fun MembersSection(
     onRemove: (PartyMember) -> Unit,
     onInvite: () -> Unit,
     selfBehindMs: Long?,
+    tiles: Boolean,
 ) {
     val tokens = MaterialTheme.nuvio
     val initialIds = remember { party.members.map { it.id }.toSet() }
@@ -252,6 +255,10 @@ private fun MembersSection(
                 color = tokens.colors.textMuted,
             )
             SeatDots(filled = party.members.size, total = party.maxMembers)
+        }
+        if (tiles) {
+            MemberTiles(party, ringColor, onRemove, onInvite, selfBehindMs)
+            return@Column
         }
         party.members.forEach { member ->
             key(member.id) {

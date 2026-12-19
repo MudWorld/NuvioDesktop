@@ -28,6 +28,10 @@
     <string name="friends_decline">Ablehnen</string>
     <string name="friends_tab_chat">Chat</string>
     <string name="friends_tab_together">Gemeinsam</string>
+    <string name="friends_tab_friends">Freunde</string>
+    <string name="friends_tab_party">Watch Party</string>
+    <string name="friends_panel_title">Freunde &amp; Watch Party</string>
+    <string name="friends_player_chat_hint">Klick auf einen Freund öffnet direkt den Chat hier im Panel.</string>
     <string name="friends_chat_empty">Noch keine Nachrichten mit %1$s</string>
     <string name="friends_chat_older">Ältere Nachrichten</string>
     <string name="friends_chat_not_sent">Nicht gesendet. Nochmal versuchen</string>
@@ -109,4 +113,10 @@
     <string name="friends_date_year">%1$s.%2$s.%3$s</string>
     <string name="friends_last_watched">Zuletzt geguckt: %1$s</string>
     <string name="friends_last_watched_title">Zuletzt geguckt</string>
+    <string name="friends_time_left">noch %1$s</string>
+    <string name="friends_look_list">Aussehen der Freundesliste</string>
+    <string name="friends_look_party">Aussehen der Watch Party</string>
+    <string name="friends_look_pictures">Mit Bildern</string>
+    <string name="friends_look_minimal">Minimalistisch</string>
+    <string name="friends_time_left_hours">noch %1$d:%2$s Std.</string>
 </resources>

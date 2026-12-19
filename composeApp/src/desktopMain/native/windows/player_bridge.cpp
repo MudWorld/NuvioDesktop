@@ -2333,8 +2333,10 @@ private:
             setMpvOptionStringLocked("demuxer-readahead-secs", "20");
             setMpvOptionStringLocked("network-timeout", "30");
             setMpvOptionStringLocked("hls-bitrate", "max");
-            setMpvOptionStringLocked("cache-pause-initial", "no");
-            setMpvOptionStringLocked("cache-pause-wait", "1");
+            // Collect two seconds before the first picture. Starting with an empty buffer showed the
+            // video for a moment and then stalled again right away.
+            setMpvOptionStringLocked("cache-pause-initial", "yes");
+            setMpvOptionStringLocked("cache-pause-wait", "2");
             setMpvOptionStringLocked("demuxer-lavf-analyzeduration", "1");
             std::string shaderCacheDirectory = mpvShaderCacheDirectory();
             if (!shaderCacheDirectory.empty()) {

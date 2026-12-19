@@ -13,6 +13,7 @@ data class PlayerControlPartyState(
     val startNote: String = "",
     val profile: PlayerControlPartyMember = PlayerControlPartyMember(),
     val code: String = "",
+    val pin: String = "",
     val connected: Boolean = false,
     val isHost: Boolean = false,
     val hostOnly: Boolean = false,
@@ -26,13 +27,91 @@ data class PlayerControlPartyState(
     val nowWatching: String = "",
     val switchLabel: String = "",
     val switchMessage: String = "",
-    val switchPromptToken: Long = 0L,
     val pillMessage: String = "",
     val pillPinned: Boolean = false,
     val message: String = "",
     val messageToken: Long = 0L,
     val labels: Map<String, String> = emptyMap(),
     val chat: PlayerControlChatState = PlayerControlChatState(),
+    val friends: PlayerControlFriendsState = PlayerControlFriendsState(),
+    /** Film pictures and people next to each other instead of the plain list. */
+    val pictures: Boolean = false,
+    val picture: String = "",
+    val pictureTitle: String = "",
+)
+
+@Serializable
+data class PlayerControlFriendsState(
+    val available: Boolean = false,
+    val pictures: Boolean = false,
+    val onlineCount: Int = 0,
+    val badge: Int = 0,
+    val invites: List<PlayerControlFriendInvite> = emptyList(),
+    val requests: List<PlayerControlFriendPerson> = emptyList(),
+    val friends: List<PlayerControlFriend> = emptyList(),
+    val activeChatFriendId: String = "",
+    val chatHasOlder: Boolean = false,
+    val chatMessages: List<PlayerControlFriendChatMessage> = emptyList(),
+    val labels: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class PlayerControlFriendPerson(
+    val userId: String = "",
+    val name: String = "",
+    val initial: String = "",
+    val imageUrl: String = "",
+    val color: String = "",
+    val acceptText: String = "",
+)
+
+@Serializable
+data class PlayerControlFriendInvite(
+    val id: String = "",
+    val isAsk: Boolean = false,
+    val senderName: String = "",
+    val initial: String = "",
+    val imageUrl: String = "",
+    val color: String = "",
+    val text: String = "",
+    val acceptLabel: String = "",
+    val declineLabel: String = "",
+)
+
+@Serializable
+data class PlayerControlFriend(
+    val userId: String = "",
+    val name: String = "",
+    val initial: String = "",
+    val imageUrl: String = "",
+    val color: String = "",
+    val status: String = "offline",
+    val statusText: String = "",
+    val lastWatchedText: String = "",
+    val progress: Float = -1f,
+    val unread: Int = 0,
+    val canAsk: Boolean = false,
+    val canInvite: Boolean = false,
+    val watchingTitle: String = "",
+    val picture: String = "",
+    val cardText: String = "",
+    val partyLabel: String = "",
+)
+
+@Serializable
+data class PlayerControlFriendChatMessage(
+    val key: String = "",
+    val body: String = "",
+    val time: String = "",
+    val showTime: Boolean = false,
+    val mine: Boolean = false,
+    val pending: Boolean = false,
+    val failed: Boolean = false,
+    val read: Boolean = false,
+    val mediaTitle: String = "",
+    val mediaSubtitle: String = "",
+    val mediaPoster: String = "",
+    val mediaKicker: String = "",
 )
 
 @Serializable

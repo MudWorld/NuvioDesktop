@@ -12,11 +12,17 @@ import kotlinx.serialization.json.Json
 @Serializable
 enum class FriendsLayout { Bar, Window, Off }
 
+/** Film pictures on cards, or the plain list. */
+@Serializable
+enum class FriendsLook { Pictures, Minimal }
+
 /** Kept on this device only: which notifications appear and how the list looks. */
 @Serializable
 data class FriendsPreferences(
     val layout: FriendsLayout = FriendsLayout.Bar,
     val expanded: Boolean = false,
+    val listLook: FriendsLook = FriendsLook.Pictures,
+    val partyLook: FriendsLook = FriendsLook.Pictures,
     val notifyMessages: Boolean = true,
     val notifyOnline: Boolean = true,
     val notifyWatching: Boolean = true,

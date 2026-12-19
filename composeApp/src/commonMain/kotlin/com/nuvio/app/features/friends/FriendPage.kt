@@ -109,7 +109,7 @@ internal fun FriendPage(
 }
 
 @Composable
-private fun PageTab(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun PageTab(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val tokens = MaterialTheme.nuvio
     Box(
         modifier = modifier

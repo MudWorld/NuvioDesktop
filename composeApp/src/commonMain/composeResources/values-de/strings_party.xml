@@ -83,4 +83,27 @@
     <string name="party_chat_new_messages">Neue Nachrichten</string>
     <string name="party_companion_chatting_as">Du chattest als %1$s</string>
     <string name="party_companion_seat_left">Dein anderes Gerät hat die Runde verlassen.</string>
+    <string name="party_lobby_description">Starte eine Runde und lade Freunde ein. Sobald du einen Film oder eine Folge startest, gucken alle automatisch mit.</string>
+    <string name="party_lobby_kicker">Warteraum</string>
+    <string name="party_lobby_host_hint">Wähle einen Film oder eine Folge aus, um gemeinsam zu starten.</string>
+    <string name="party_lobby_guest_hint">Wartet darauf, dass der Gastgeber einen Titel startet.</string>
+    <string name="party_lobby_tip">Tipp: Startest du im Hauptmenü, bist du sofort im Raum-Setup und kannst danach jeden Film oder jede Serie direkt starten.</string>
+    <string name="party_lobby_watching_kicker">Läuft in der Runde</string>
+    <string name="party_join_code_placeholder">Code oder 4-stellige PIN</string>
+    <string name="party_join_section_title">Oder mit Code beitreten</string>
+    <string name="party_join_friends_hint">Freunde kannst du danach auch direkt über die Freundesliste einladen.</string>
+    <string name="party_lobby_details">Einstellungen der Runde</string>
+    <string name="party_poll_start">Abstimmung starten</string>
+    <string name="party_poll_title">Was gucken wir?</string>
+    <string name="party_poll_voted">%1$d von %2$d abgestimmt</string>
+    <string name="party_poll_vote_one">%1$d Stimme</string>
+    <string name="party_poll_votes">%1$d Stimmen</string>
+    <string name="party_poll_end">Beenden</string>
+    <string name="party_poll_open">%1$s öffnen</string>
+    <string name="party_poll_waiting">Noch keine Stimmen</string>
+    <string name="party_poll_pick">Wähle %1$d bis %2$d Titel aus. Jeder in der Runde hat eine Stimme.</string>
+    <string name="party_poll_filter">Titel filtern</string>
+    <string name="party_poll_empty">Kein Titel gefunden. Hier stehen nur Titel aus deiner Merkliste, von deinen Freunden und von der Startseite.</string>
+    <string name="party_poll_start_count">Starten (%1$d)</string>
+    <string name="party_poll_started">Der Gastgeber hat eine Abstimmung gestartet</string>
 </resources>

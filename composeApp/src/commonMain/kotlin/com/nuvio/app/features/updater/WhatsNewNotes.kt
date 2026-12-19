@@ -1,0 +1,26 @@
+package com.nuvio.app.features.updater
+
+/**
+ * The text of the "Was ist neu" window on the PC.
+ *
+ * Before every new PC version: add a block at the TOP with the next higher id, in simple German, without
+ * technical words. Never change or remove the id of an older block. Without a new block no window opens.
+ */
+internal object WhatsNewNotes {
+    val all: List<PatchNotes> = listOf(
+        PatchNotes(
+            id = 1,
+            added = listOf(
+                "Watch Party wie eine Lobby: Startet der Gastgeber etwas anderes, kommen alle am PC automatisch mit.",
+                "Neuer Warteraum mit Raumcode und Chat, noch bevor ein Film läuft. Der Gastgeber kann abstimmen lassen, was ihr guckt.",
+                "Freunde und Watch Party liegen zusammen in einem Menü, auch im Player, dort mit Chat.",
+                "Große Filmbilder in Freundesliste und Watch Party. Schlicht geht auch: in den Freunde-Einstellungen „Minimalistisch“ wählen.",
+                "Dieses Fenster nach jedem Update.",
+            ),
+            fixed = listOf(
+                "Videos starten jetzt mit etwas Vorrat und bleiben kurz nach dem Start nicht mehr so leicht hängen.",
+                "Der Zurück-Knopf funktioniert wieder, wenn du eine Empfehlung mehrmals angeklickt hast.",
+            ),
+        ),
+    )
+}

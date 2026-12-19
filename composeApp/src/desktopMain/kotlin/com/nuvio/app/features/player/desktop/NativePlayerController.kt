@@ -1798,7 +1798,21 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
 private val partyJson = Json { encodeDefaults = true }
 
 private fun PlayerControlPartyState.withWebviewImages(onImageReady: () -> Unit): PlayerControlPartyState =
-    copy(profile = profile.copy(imageUrl = if (active) "" else WebviewImages.resolve(profile.imageUrl, onImageReady)))
+    copy(
+        picture = WebviewImages.resolve(picture, onImageReady),
+        profile = profile.copy(imageUrl = if (active) "" else WebviewImages.resolve(profile.imageUrl, onImageReady)),
+        friends = friends.copy(
+            invites = friends.invites.map { it.copy(imageUrl = WebviewImages.resolve(it.imageUrl, onImageReady)) },
+            requests = friends.requests.map { it.copy(imageUrl = WebviewImages.resolve(it.imageUrl, onImageReady)) },
+            friends = friends.friends.map {
+                it.copy(
+                    imageUrl = WebviewImages.resolve(it.imageUrl, onImageReady),
+                    picture = WebviewImages.resolve(it.picture, onImageReady),
+                )
+            },
+            chatMessages = friends.chatMessages.map { it.copy(mediaPoster = WebviewImages.resolve(it.mediaPoster, onImageReady)) },
+        ),
+    )
 
 private fun PlayerControlsState.nativeControlsStructureKey(): PlayerControlsState =
     copy(

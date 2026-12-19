@@ -22,6 +22,10 @@ internal class NuvioNavigator(
         val resolvedOptions = NuvioNavigateOptions().apply(options)
 
         if (resolvedOptions.launchSingleTop && currentRoute == route) return
+        if (route is DetailRoute) {
+            val currentDetail = currentRoute as? DetailRoute
+            if (currentDetail != null && currentDetail.type == route.type && currentDetail.id == route.id) return
+        }
 
         val popUpToRoute = resolvedOptions.popUpToRoute
         if (popUpToRoute != null) {
@@ -47,6 +51,11 @@ internal class NuvioNavigator(
         if (onExternalNavigate != null) {
             onExternalNavigate.invoke(route, resolvedOptions.launchSingleTop)
         } else {
+            // Keep at most one DetailRoute per title on the back stack so repeated clicks from
+            // the friends list never create duplicate NavKeys that wedge Back navigation.
+            if (route is DetailRoute) {
+                backStack.removeAll { it is DetailRoute && it.type == route.type && it.id == route.id }
+            }
             onLocalNavigate?.invoke(currentRoute, route)
             backStack.add(route)
         }

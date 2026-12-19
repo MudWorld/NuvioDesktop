@@ -259,6 +259,7 @@ internal fun MainTabsDestination(
 
                 com.nuvio.app.features.friends.FriendsBar(
                     onOpenMedia = { media -> tabActions.onPosterClick?.invoke(media.toPreview()) },
+                    onOpenPartyMedia = { media -> tabActions.onOpenPartyMedia?.invoke(media) },
                     modifier = Modifier.align(Alignment.CenterEnd).zIndex(3f),
                 )
 

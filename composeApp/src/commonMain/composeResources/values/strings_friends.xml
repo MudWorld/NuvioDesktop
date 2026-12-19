@@ -28,6 +28,10 @@
     <string name="friends_decline">Decline</string>
     <string name="friends_tab_chat">Chat</string>
     <string name="friends_tab_together">Together</string>
+    <string name="friends_tab_friends">Friends</string>
+    <string name="friends_tab_party">Watch party</string>
+    <string name="friends_panel_title">Friends &amp; Watch Party</string>
+    <string name="friends_player_chat_hint">Click a friend to open chat &amp; details right here.</string>
     <string name="friends_chat_empty">No messages with %1$s yet</string>
     <string name="friends_chat_older">Older messages</string>
     <string name="friends_chat_not_sent">Not sent. Try again</string>
@@ -109,4 +113,10 @@
     <string name="friends_date_year">%2$s/%1$s/%3$s</string>
     <string name="friends_last_watched">Last watched: %1$s</string>
     <string name="friends_last_watched_title">Last watched</string>
+    <string name="friends_time_left">%1$s left</string>
+    <string name="friends_look_list">Friends list look</string>
+    <string name="friends_look_party">Watch party look</string>
+    <string name="friends_look_pictures">With pictures</string>
+    <string name="friends_look_minimal">Minimal</string>
+    <string name="friends_time_left_hours">%1$d:%2$s h left</string>
 </resources>

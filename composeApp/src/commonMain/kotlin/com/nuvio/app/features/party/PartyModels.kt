@@ -77,6 +77,19 @@ internal fun isShareableStreamUrl(url: String): Boolean = SHAREABLE_URL.contains
 
 private val SHAREABLE_URL = Regex("^https?://(?!localhost|127\\.|0\\.0\\.0\\.0|\\[::1])[^\\s/]+", RegexOption.IGNORE_CASE)
 
+internal const val PARTY_LOBBY_META_ID = "watchparty:lobby"
+
+/** Placeholder media used when starting a watch party lobby before selecting a title. */
+internal fun lobbyPartyMedia(title: String = "Watch Party"): PartyMedia = PartyMedia(
+    type = "lobby",
+    metaId = PARTY_LOBBY_META_ID,
+    metaType = "lobby",
+    title = title,
+)
+
+/** True when the watch party is still waiting in its lobby before playback begins. */
+internal fun PartyMedia.isLobby(): Boolean = metaId == PARTY_LOBBY_META_ID
+
 internal fun partyMediaKey(metaType: String, metaId: String, season: Int?, episode: Int?): String =
     listOf(metaType.lowercase(), metaId, season?.toString().orEmpty(), episode?.toString().orEmpty())
         .joinToString("|")
@@ -235,6 +248,7 @@ sealed interface PartyEvent {
     data object Ended : PartyEvent
     data class MediaChanged(val media: PartyMedia) : PartyEvent
     data class ControlChanged(val hostOnly: Boolean) : PartyEvent
+    data object PollStarted : PartyEvent
 }
 
 enum class PartyAction {

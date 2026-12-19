@@ -1258,3 +1258,455 @@
     transition-duration: 1ms;
   }
 }
+
+/* WatchParty Desktop Player: Friends tab, 4-digit room PIN & 1:1 friend chat */
+.party-header-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.party-panel-subtitle {
+  color: var(--theme-text-muted);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.party-back-button {
+  width: 34px;
+  height: 34px;
+  margin-right: 4px;
+}
+
+.party-back-button[hidden] {
+  display: none;
+}
+
+.party-root-tabs {
+  margin-top: 14px;
+}
+
+.party-live-dot {
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: #34c759;
+  box-shadow: 0 0 0 2px rgba(52, 199, 89, .22);
+}
+
+.party-live-dot[hidden] {
+  display: none;
+}
+
+.party-pin-section {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.party-pin-digits {
+  color: var(--theme-text-primary);
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 700;
+  letter-spacing: .12em;
+}
+
+.party-friends-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-top: 14px;
+}
+
+.party-friends-view[hidden],
+.party-friends-list[hidden],
+.party-friend-chat[hidden],
+.party-friend-watching[hidden],
+.party-friend-older-wrap[hidden] {
+  display: none;
+}
+
+.party-friends-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin-right: -12px;
+  padding: 0 12px 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, .3) transparent;
+}
+
+.friend-card {
+  background: var(--theme-surface-card);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.friend-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.friend-card-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--theme-text-primary);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.friend-card-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.party-button.mini,
+.party-mini-button {
+  width: auto;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, .1);
+  color: var(--theme-text-primary);
+}
+
+.party-button.mini.primary {
+  background: var(--theme-accent);
+  color: var(--theme-on-accent);
+}
+
+.friend-group-label {
+  padding: 10px 4px 2px;
+  color: var(--theme-text-muted);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.friend-list-row {
+  width: 100%;
+  padding: 8px 6px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  text-align: left;
+  transition: background-color var(--motion-standard) ease;
+}
+
+.friend-list-row:hover {
+  background: rgba(255, 255, 255, .06);
+}
+
+.friend-list-main {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.friend-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.friend-name {
+  color: var(--theme-text-primary);
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.friend-name.offline {
+  color: var(--theme-text-secondary);
+}
+
+.friend-sub,
+.friend-last {
+  color: var(--theme-text-muted);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.friend-sub.watching {
+  color: var(--theme-accent);
+}
+
+.party-presence.online::after {
+  background: #34c759;
+}
+
+.party-presence.watching::after {
+  background: var(--theme-accent);
+}
+
+.friend-progress {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .12);
+  overflow: hidden;
+}
+
+.friend-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--theme-accent);
+}
+
+.friend-empty-note {
+  padding: 28px 16px;
+  text-align: center;
+}
+
+.friend-footer-hint {
+  margin-top: auto;
+  padding: 10px 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, .07);
+  color: var(--theme-text-muted);
+  font-size: 11.5px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.party-friend-chat {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.party-friend-chat .party-chat-bubble {
+  border-radius: 16px;
+}
+
+.party-friend-watching {
+  background: var(--theme-surface-card);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.friend-watching-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.friend-watching-kicker {
+  color: var(--theme-accent);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+}
+
+.friend-watching-title {
+  color: var(--theme-text-primary);
+  font-size: 13.5px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.party-friend-older-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 8px;
+}
+
+.friend-rec-bubble {
+  max-width: 82%;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--theme-surface-card);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.friend-rec-kicker {
+  color: var(--theme-accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.friend-rec-title {
+  color: var(--theme-text-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.friend-rec-note {
+  color: var(--theme-text-primary);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.friend-chat-read {
+  margin-top: 4px;
+  color: var(--theme-text-muted);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.picture-card {
+  position: relative;
+  width: 100%;
+  flex: 0 0 auto;
+  padding: 0;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--theme-surface-card);
+  text-align: left;
+}
+
+.party-content > .picture-card {
+  margin-bottom: 0;
+}
+
+.picture-card > img {
+  display: block;
+  width: 100%;
+  height: 160px;
+  object-fit: cover;
+  object-position: 50% 30%;
+}
+
+.picture-card-strip {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 8px 12px;
+  background: rgba(0, 0, 0, .68);
+}
+
+.picture-card.no-picture .picture-card-strip {
+  position: static;
+}
+
+.picture-card > .friend-progress {
+  position: absolute;
+  inset: auto 0 0;
+  border-radius: 0;
+}
+
+.picture-card-title,
+.picture-card-detail {
+  color: #fff;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.picture-card-detail {
+  color: rgba(255, 255, 255, .78);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+}
+
+button.picture-card:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+
+.friend-last-picture {
+  flex: 0 0 auto;
+  width: 64px;
+  height: 36px;
+  border-radius: 8px;
+  object-fit: cover;
+  object-position: 50% 30%;
+}
+
+.party-members.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.party-members.tiles .party-members-header {
+  grid-column: 1 / -1;
+}
+
+.party-members.tiles .party-member-row,
+.party-members.tiles .party-open-seat-row {
+  position: relative;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  text-align: center;
+}
+
+.party-members.tiles .party-member-copy {
+  width: 100%;
+  align-items: center;
+}
+
+.party-members.tiles .party-row {
+  flex-direction: column;
+  gap: 0;
+  max-width: 100%;
+}
+
+.party-members.tiles .party-member-name {
+  max-width: 100%;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.party-members.tiles .party-member-status {
+  max-width: 100%;
+}
+
+.party-members.tiles .party-icon-button {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 28px;
+  height: 28px;
+  min-width: 0;
+}
+
+.party-members.tiles .party-open-seat-label {
+  font-size: 12px;
+  line-height: 16px;
+}

@@ -263,9 +263,19 @@
     previewImage.removeAttribute("src");
   };
 
+  // The preview opens the video a second time. Right after the start that would take bandwidth from the
+  // video itself and make it stall, so it waits until the player has a comfortable reserve.
+  const PREVIEW_WARMUP_RESERVE_MS = 20000;
+  const hasPlaybackReserve = durationMs => {
+    const bufferedMs = Number(state.bufferedPositionMs) || 0;
+    const positionMs = Number(state.positionMs) || 0;
+    return bufferedMs - positionMs >= PREVIEW_WARMUP_RESERVE_MS || bufferedMs >= durationMs - 5000;
+  };
+
   const maybeWarmup = () => {
     const durationMs = Number(state.durationMs) || 0;
     if (!state.wpScrubPreviewEnabled || durationMs <= 0 || state.isLoading) return;
+    if (!hasPlaybackReserve(durationMs)) return;
     const sig = currentMediaSignature();
     if (!sig || warmedSignature === sig) return;
     warmedSignature = sig;

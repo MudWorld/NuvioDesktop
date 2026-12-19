@@ -72,6 +72,8 @@ import nuvio.composeapp.generated.resources.wp_party_room_code_hint
 import nuvio.composeapp.generated.resources.party_join_description
 import nuvio.composeapp.generated.resources.party_join_title
 import nuvio.composeapp.generated.resources.party_joined_title
+import nuvio.composeapp.generated.resources.party_lobby_guest_hint
+import nuvio.composeapp.generated.resources.party_lobby_host_hint
 import nuvio.composeapp.generated.resources.party_seats
 import nuvio.composeapp.generated.resources.party_title
 import nuvio.composeapp.generated.resources.party_watch_with_party
@@ -132,7 +134,7 @@ private fun PartyHome(
     LaunchedEffect(joined) {
         val current = joined ?: return@LaunchedEffect
         delay(1600)
-        onWatch(current.media)
+        if (!current.media.isLobby()) onWatch(current.media)
         joined = null
     }
 
@@ -632,14 +634,22 @@ private fun PartyContent(
             HostOnlyNote()
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            DialogButton(
-                text = stringResource(Res.string.party_watch_with_party),
-                onClick = { onWatch(party.media) },
-                style = DialogButtonStyle.Primary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-            )
+            if (party.media.isLobby()) {
+                PartyNote(
+                    stringResource(
+                        if (party.isHost) Res.string.party_lobby_host_hint else Res.string.party_lobby_guest_hint,
+                    ),
+                )
+            } else {
+                DialogButton(
+                    text = stringResource(Res.string.party_watch_with_party),
+                    onClick = { onWatch(party.media) },
+                    style = DialogButtonStyle.Primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                )
+            }
             PartyActions(
                 party = party,
                 onLeave = PartyRepository::leave,

@@ -267,6 +267,8 @@ internal class PlayerScreenRuntime(
     var copyPartyInvite: () -> Unit = {}
     var showPartyChat by mutableStateOf(false)
     var partyChatVisible by mutableStateOf(false)
+    var playerPartyModalOpen by mutableStateOf(false)
+    var playerFriendChatUserId by mutableStateOf<String?>(null)
     val isPanelOpen: Boolean
         get() = showAudioModal || showSubtitleModal || showVideoSettingsModal || showStreamInfo ||
             showPartyPanel || showSourcesPanel || showEpisodesPanel || showSubmitIntroModal
@@ -275,8 +277,6 @@ internal class PlayerScreenRuntime(
     var partyRateNudge: Float? = null
     var partyPreviousKey: String? = null
     var partyEpisodeJob: Job? = null
-    var partySwitchPrompt by mutableStateOf(false)
-    var partySwitchPromptToken by mutableStateOf(0L)
     var partyAppInBackground = false
     var playbackSnapshotMark: TimeMark? = null
     var pendingSeekTarget: Pair<Long, TimeMark>? = null

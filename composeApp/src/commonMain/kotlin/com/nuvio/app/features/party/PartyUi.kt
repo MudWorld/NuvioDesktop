@@ -63,6 +63,7 @@ import nuvio.composeapp.generated.resources.party_error_removed
 import nuvio.composeapp.generated.resources.party_media_changed
 import nuvio.composeapp.generated.resources.party_member_joined
 import nuvio.composeapp.generated.resources.party_member_left
+import nuvio.composeapp.generated.resources.party_poll_started
 import nuvio.composeapp.generated.resources.party_removed
 import nuvio.composeapp.generated.resources.party_sign_in_required
 import nuvio.composeapp.generated.resources.party_status_buffering
@@ -386,6 +387,7 @@ internal suspend fun PartyEvent.message(): String = when (this) {
     is PartyEvent.MemberLeft -> getString(Res.string.party_member_left, name)
     PartyEvent.Removed -> getString(Res.string.party_removed)
     PartyEvent.Ended -> getString(Res.string.party_ended)
+    PartyEvent.PollStarted -> getString(Res.string.party_poll_started)
     is PartyEvent.MediaChanged -> getString(Res.string.party_media_changed, media.title)
     is PartyEvent.ControlChanged -> getString(
         if (hostOnly) Res.string.party_control_host_only else Res.string.party_control_everyone,

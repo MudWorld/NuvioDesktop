@@ -83,4 +83,27 @@
     <string name="party_chat_new_messages">New messages</string>
     <string name="party_companion_chatting_as">Chatting as %1$s</string>
     <string name="party_companion_seat_left">Your other device left the watch party.</string>
+    <string name="party_lobby_description">Start a party and invite friends. Once you start a movie or episode, everyone watches together automatically.</string>
+    <string name="party_lobby_kicker">Waiting room</string>
+    <string name="party_lobby_host_hint">Pick a movie or episode to start watching together.</string>
+    <string name="party_lobby_guest_hint">Waiting for the host to start a title.</string>
+    <string name="party_lobby_tip">Tip: Start here in the main menu, then open any film or series and everyone joins right away.</string>
+    <string name="party_lobby_watching_kicker">Watching in party</string>
+    <string name="party_join_code_placeholder">Code or 4-digit PIN</string>
+    <string name="party_join_section_title">Or join with a code</string>
+    <string name="party_join_friends_hint">You can also invite friends directly from the friends list afterwards.</string>
+    <string name="party_lobby_details">Party settings</string>
+    <string name="party_poll_start">Start a poll</string>
+    <string name="party_poll_title">What do we watch?</string>
+    <string name="party_poll_voted">%1$d of %2$d voted</string>
+    <string name="party_poll_vote_one">%1$d vote</string>
+    <string name="party_poll_votes">%1$d votes</string>
+    <string name="party_poll_end">End</string>
+    <string name="party_poll_open">Open %1$s</string>
+    <string name="party_poll_waiting">No votes yet</string>
+    <string name="party_poll_pick">Pick %1$d to %2$d titles. Everyone in the party gets one vote.</string>
+    <string name="party_poll_filter">Filter titles</string>
+    <string name="party_poll_empty">No title found. Only titles from your library, your friends and the home page are listed here.</string>
+    <string name="party_poll_start_count">Start (%1$d)</string>
+    <string name="party_poll_started">The host started a poll</string>
 </resources>

@@ -143,7 +143,9 @@ import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.party.PartyMedia
 import com.nuvio.app.features.friends.toFriendMedia
 import com.nuvio.app.features.party.PartyError
+import com.nuvio.app.features.party.PartyEvent
 import com.nuvio.app.features.party.PartyRepository
+import com.nuvio.app.features.party.isLobby
 import com.nuvio.app.features.party.messageRes
 import com.nuvio.app.features.party.PartyScreen
 import com.nuvio.app.features.party.PartySync
@@ -1138,8 +1140,14 @@ internal fun MainAppContent(
             )
         }
 
+        val openedPartyKey = remember { arrayOfNulls<String>(1) }
+
         fun openPartyMedia(media: PartyMedia) {
+            // The lobby has nothing to play yet: the host's first title opens by itself.
+            if (media.isLobby()) return
+            openedPartyKey[0] = media.key
             if (navController.currentRoute is PlayerRoute) navController.popBackStack()
+            if (navController.currentRoute is StreamRoute) navController.popBackStack()
             val resumePositionMs = PartyRepository.playback.value
                 ?.takeIf { it.mediaKey == null || it.mediaKey == media.key }
                 ?.let { PartySync.expectedPositionMs(it, PartyRepository.nowMs()) }
@@ -1204,7 +1212,17 @@ internal fun MainAppContent(
                 val error = invite.code?.let { PartyRepository.join(it) }
                 val party = PartyRepository.state.value.party
                 if (error == null && party != null) {
-                    openPartyMedia(party.media)
+                    if (party.media.isLobby()) {
+                        val inBar = navController.currentRoute is TabsRoute &&
+                            com.nuvio.app.features.friends.FriendsSettings.state.value.layout ==
+                            com.nuvio.app.features.friends.FriendsLayout.Bar
+                        com.nuvio.app.features.friends.FriendsPanelController.show(
+                            com.nuvio.app.features.friends.FriendsPage.Party,
+                            inBar = inBar,
+                        )
+                    } else {
+                        openPartyMedia(party.media)
+                    }
                 } else {
                     NuvioToastController.show(getString((error ?: PartyError.NotFound).messageRes))
                 }
@@ -1261,6 +1279,12 @@ internal fun MainAppContent(
             if (!ownsAppRuntime) return@LaunchedEffect
             PartyRepository.events.collect { event ->
                 NuvioToastController.show(event.message())
+                if (event !is PartyEvent.MediaChanged) return@collect
+                if (!PartySync.guestFollows(PartyRepository.state.value.party, event.media)) return@collect
+                // An open player follows by itself, see handlePartyMediaChange.
+                val route = navController.currentRoute
+                val alreadyOpening = route is StreamRoute && openedPartyKey[0] == event.media.key
+                if (route !is PlayerRoute && !alreadyOpening) openPartyMedia(event.media)
             }
         }
 
@@ -1638,6 +1662,7 @@ internal fun MainAppContent(
                                 },
                                 onCollectionsSettingsClick = { navController.navigate(CollectionsRoute(collectionsTitle)) },
                                 onWatchPartySettingsClick = { navController.navigate(PartyRoute(title = watchPartyTitle)) },
+                                onOpenPartyMedia = ::openPartyMedia,
                                 onFolderClick = { collectionId, folderId ->
                                     val folderTitle = CollectionRepository.collections.value
                                         .firstOrNull { it.id == collectionId }
@@ -2321,10 +2346,12 @@ internal fun MainAppContent(
                         com.nuvio.app.features.friends.FriendsWindow(
                             barVisible = barVisible,
                             onOpenMedia = { media -> navController.openPreview(media.toPreview()) },
+                            onOpenPartyMedia = ::openPartyMedia,
                         )
                     }
                 }
                 com.nuvio.app.features.friends.FriendsShareDialog()
+                com.nuvio.app.features.updater.WhatsNewDialog()
             }
 
             NuvioToastHost(

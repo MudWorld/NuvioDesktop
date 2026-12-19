@@ -9,6 +9,20 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.network.ServerConfigurationRepository
 import com.nuvio.app.core.format.formatLocalTime
+import com.nuvio.app.features.friends.FriendsLook
+import com.nuvio.app.features.friends.FriendsSettings
+import com.nuvio.app.features.friends.friendCardText
+import com.nuvio.app.features.friends.toFriendMedia
+import com.nuvio.app.features.friends.widePicture
+import com.nuvio.app.features.party.isLobby
+import com.nuvio.app.features.friends.FriendDay
+import com.nuvio.app.features.friends.FriendsRepository
+import com.nuvio.app.features.friends.dayOf
+import com.nuvio.app.features.friends.friendStatusText
+import com.nuvio.app.features.friends.label
+import com.nuvio.app.features.friends.messageRes
+import com.nuvio.app.features.friends.momentText
+import com.nuvio.app.features.friends.rememberServerNow
 import com.nuvio.app.features.party.PartyChat
 import com.nuvio.app.features.party.PartyChatStatus
 import com.nuvio.app.features.party.PartyMember
@@ -21,55 +35,9 @@ import com.nuvio.app.features.party.partyInviteLink
 import com.nuvio.app.features.party.presenceState
 import com.nuvio.app.features.party.rememberProfileAvatar
 import com.nuvio.app.features.party.statusRes
-import nuvio.composeapp.generated.resources.Res
-import nuvio.composeapp.generated.resources.action_cancel
-import nuvio.composeapp.generated.resources.action_close
-import nuvio.composeapp.generated.resources.action_remove
-import nuvio.composeapp.generated.resources.party_behind
-import nuvio.composeapp.generated.resources.party_behind_title
-import nuvio.composeapp.generated.resources.party_chat_empty_message
-import nuvio.composeapp.generated.resources.party_chat_empty_title
-import nuvio.composeapp.generated.resources.party_chat_new_messages
-import nuvio.composeapp.generated.resources.party_chat_not_sent
-import nuvio.composeapp.generated.resources.party_chat_placeholder
-import nuvio.composeapp.generated.resources.party_chat_send
-import nuvio.composeapp.generated.resources.party_catch_up
-import nuvio.composeapp.generated.resources.party_code_label
-import nuvio.composeapp.generated.resources.party_copy_invite
-import nuvio.composeapp.generated.resources.party_end
-import nuvio.composeapp.generated.resources.party_end_message
-import nuvio.composeapp.generated.resources.party_end_title
-import nuvio.composeapp.generated.resources.party_experimental
-import nuvio.composeapp.generated.resources.party_host
-import nuvio.composeapp.generated.resources.party_host_only_description
-import nuvio.composeapp.generated.resources.party_host_only_note
-import nuvio.composeapp.generated.resources.party_host_only_title
-import nuvio.composeapp.generated.resources.party_invite_copied
-import nuvio.composeapp.generated.resources.party_invite_message
-import nuvio.composeapp.generated.resources.party_leave
-import nuvio.composeapp.generated.resources.party_now_watching
-import nuvio.composeapp.generated.resources.party_open_seat
-import nuvio.composeapp.generated.resources.party_reconnecting
-import nuvio.composeapp.generated.resources.party_remove_message
-import nuvio.composeapp.generated.resources.party_remove_title
-import nuvio.composeapp.generated.resources.party_seats
-import nuvio.composeapp.generated.resources.party_share_description
-import nuvio.composeapp.generated.resources.party_share_title
-import nuvio.composeapp.generated.resources.party_share_unavailable
-import nuvio.composeapp.generated.resources.party_sign_in_required
-import nuvio.composeapp.generated.resources.party_start_action
-import nuvio.composeapp.generated.resources.party_start_description
-import nuvio.composeapp.generated.resources.party_start_title
-import nuvio.composeapp.generated.resources.party_switch
-import nuvio.composeapp.generated.resources.party_switch_confirm
-import nuvio.composeapp.generated.resources.party_switch_message
-import nuvio.composeapp.generated.resources.party_switch_title
-import nuvio.composeapp.generated.resources.party_tab_chat
-import nuvio.composeapp.generated.resources.party_tab_party
-import nuvio.composeapp.generated.resources.party_title
-import nuvio.composeapp.generated.resources.party_unavailable
-import nuvio.composeapp.generated.resources.party_watch_with_party
-import nuvio.composeapp.generated.resources.party_you
+import kotlinx.coroutines.launch
+import nuvio.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -102,11 +70,12 @@ internal fun PlayerScreenRuntime.rememberPartyControlsState(): PlayerControlPart
         PartyChat.setOpen(chatVisible)
         onDispose { PartyChat.setOpen(false) }
     }
+    val friendsAvailable by FriendsRepository.available.collectAsStateWithLifecycle()
+    val friendsControlState = rememberPlayerControlFriendsState(partyActive = party != null)
     val canStart = PartyRepository.canUse
     val base = PlayerControlPartyState(
-        available = available,
+        available = available || friendsAvailable,
         panelToken = partyPanelToken,
-        switchPromptToken = partySwitchPromptToken,
         busy = partyState.busy,
         canStart = canStart,
         startNote = when {
@@ -124,7 +93,9 @@ internal fun PlayerScreenRuntime.rememberPartyControlsState(): PlayerControlPart
         messageToken = partyMessageToken,
         labels = partyControlLabels(),
         chat = PlayerControlChatState(unread = unread),
+        friends = friendsControlState,
     )
+    val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
     if (party == null) return base
 
     val playerMedia = currentPartyMedia()
@@ -187,10 +158,16 @@ internal fun PlayerScreenRuntime.rememberPartyControlsState(): PlayerControlPart
         PlayerControlChatState(unread = unread)
     }
     val canSwitch = elsewhere && party.isHost
+    val partyPictures = preferences.partyLook == FriendsLook.Pictures
+    val showMovie = partyPictures && !party.media.isLobby()
     return base.copy(
+        pictures = partyPictures,
+        picture = if (showMovie) party.media.toFriendMedia().widePicture.orEmpty() else "",
+        pictureTitle = if (showMovie) party.media.displayTitle() else "",
         active = true,
         synced = !elsewhere,
         code = party.code,
+        pin = party.pin.orEmpty(),
         connected = party.connected,
         isHost = party.isHost,
         hostOnly = party.hostOnly,
@@ -244,10 +221,219 @@ internal fun PlayerScreenRuntime.handlePartyControlsEvent(type: String, value: D
         "partyLeave" -> leaveParty()
         "partyEnd" -> endParty()
         "partyChatVisible" -> partyChatVisible = value >= 0.5
+        "partyModalOpen" -> {
+            playerPartyModalOpen = value >= 0.5
+            if (!playerPartyModalOpen) playerFriendChatUserId = null
+        }
+        "friendCloseChat" -> playerFriendChatUserId = null
+        else -> return handleFriendControlsEvent(type)
+    }
+    return true
+}
+
+@OptIn(ExperimentalEncodingApi::class)
+private fun PlayerScreenRuntime.handleFriendControlsEvent(type: String): Boolean {
+    when {
+        type.startsWith(FRIEND_OPEN_CHAT_EVENT) -> {
+            playerFriendChatUserId = type.removePrefix(FRIEND_OPEN_CHAT_EVENT).takeIf { it.isNotBlank() }
+        }
+        type.startsWith(FRIEND_CHAT_SEND_EVENT) -> {
+            val payload = type.removePrefix(FRIEND_CHAT_SEND_EVENT)
+            val separator = payload.indexOf(':')
+            if (separator <= 0) return true
+            val userId = payload.substring(0, separator)
+            val encoded = payload.substring(separator + 1)
+            val text = runCatching {
+                Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL)
+                    .decode(encoded)
+                    .decodeToString()
+            }.getOrNull()
+            if (!text.isNullOrBlank()) FriendsRepository.send(userId, text)
+        }
+        type.startsWith(FRIEND_CHAT_RETRY_EVENT) -> {
+            val payload = type.removePrefix(FRIEND_CHAT_RETRY_EVENT)
+            val separator = payload.indexOf(':')
+            if (separator <= 0) return true
+            val userId = payload.substring(0, separator)
+            val key = payload.substring(separator + 1)
+            val msg = FriendsRepository.chats.value[userId]?.firstOrNull { it.key == key }
+            if (msg != null) FriendsRepository.retry(msg)
+        }
+        type.startsWith(FRIEND_CHAT_OLDER_EVENT) -> {
+            FriendsRepository.loadOlder(type.removePrefix(FRIEND_CHAT_OLDER_EVENT))
+        }
+        type.startsWith(FRIEND_WATCH_ALONG_EVENT) -> {
+            val userId = type.removePrefix(FRIEND_WATCH_ALONG_EVENT)
+            val friend = FriendsRepository.state.value.friend(userId) ?: return true
+            scope.launch {
+                val error = FriendsRepository.askToJoin(friend)
+                if (error != null) showPartyMessage(getString(error.messageRes))
+            }
+        }
+        type.startsWith(FRIEND_INVITE_EVENT) -> {
+            val userId = type.removePrefix(FRIEND_INVITE_EVENT)
+            val friend = FriendsRepository.state.value.friend(userId) ?: return true
+            scope.launch {
+                val error = FriendsRepository.invite(friend)
+                if (error != null) showPartyMessage(getString(error.messageRes))
+            }
+        }
+        type.startsWith(FRIEND_INVITE_ACCEPT_EVENT) -> {
+            val inviteId = type.removePrefix(FRIEND_INVITE_ACCEPT_EVENT)
+            FriendsRepository.state.value.invites.firstOrNull { it.id == inviteId }?.let(FriendsRepository::accept)
+        }
+        type.startsWith(FRIEND_INVITE_DECLINE_EVENT) -> {
+            val inviteId = type.removePrefix(FRIEND_INVITE_DECLINE_EVENT)
+            FriendsRepository.state.value.invites.firstOrNull { it.id == inviteId }?.let(FriendsRepository::decline)
+        }
+        type.startsWith(FRIEND_REQUEST_ACCEPT_EVENT) -> {
+            FriendsRepository.answerRequest(type.removePrefix(FRIEND_REQUEST_ACCEPT_EVENT), accept = true)
+        }
+        type.startsWith(FRIEND_REQUEST_DECLINE_EVENT) -> {
+            FriendsRepository.answerRequest(type.removePrefix(FRIEND_REQUEST_DECLINE_EVENT), accept = false)
+        }
         else -> return false
     }
     return true
 }
+
+@Composable
+private fun PlayerScreenRuntime.rememberPlayerControlFriendsState(partyActive: Boolean): PlayerControlFriendsState {
+    val available by FriendsRepository.available.collectAsStateWithLifecycle()
+    val state by FriendsRepository.state.collectAsStateWithLifecycle()
+    val chats by FriendsRepository.chats.collectAsStateWithLifecycle()
+    val older by FriendsRepository.olderAvailable.collectAsStateWithLifecycle()
+    val now = rememberServerNow(active = available && playerPartyModalOpen)
+    val activeFriend = playerFriendChatUserId?.takeIf { playerPartyModalOpen }?.let(state::friend)
+    val openChatId = activeFriend?.userId
+    DisposableEffect(openChatId) {
+        if (openChatId != null) FriendsRepository.setOpenChat(openChatId)
+        onDispose { if (openChatId != null) FriendsRepository.closeChat(openChatId) }
+    }
+    val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
+    val pictures = preferences.listLook == FriendsLook.Pictures
+    if (!available) return PlayerControlFriendsState()
+    val friends = state.friends.map { friend ->
+        val activity = friend.activity
+        val watchingTitle = activity?.media?.label().orEmpty()
+        val lastWatchedText = friend.lastWatched?.takeIf { activity == null }?.let {
+            stringResource(Res.string.friends_last_watched, it.media.label())
+        }.orEmpty()
+        val partyLabel = friend.party?.takeIf { it.isNotEmpty() }?.let {
+            stringResource(Res.string.friends_party_with, it.joinToString(", "))
+        }.orEmpty()
+        PlayerControlFriend(
+            userId = friend.userId,
+            name = friend.name,
+            initial = friend.name.initial(),
+            imageUrl = friend.avatarUrl.orEmpty(),
+            color = friend.avatarColor.orEmpty(),
+            status = friend.status.name.lowercase(),
+            statusText = friendStatusText(friend, now),
+            lastWatchedText = lastWatchedText,
+            progress = activity?.progress(now) ?: -1f,
+            unread = friend.unread,
+            canAsk = activity != null && friend.canAsk,
+            canInvite = partyActive,
+            watchingTitle = watchingTitle,
+            picture = if (pictures) (activity?.media ?: friend.lastWatched?.media)?.widePicture.orEmpty() else "",
+            cardText = if (activity != null) friendCardText(friend, now) else "",
+            partyLabel = partyLabel,
+        )
+    }
+    val invites = state.invites.map { invite ->
+        PlayerControlFriendInvite(
+            id = invite.id,
+            isAsk = invite.isAsk,
+            senderName = invite.from.name,
+            initial = invite.from.name.initial(),
+            imageUrl = invite.from.avatarUrl.orEmpty(),
+            color = invite.from.avatarColor.orEmpty(),
+            text = stringResource(
+                if (invite.isAsk) Res.string.friends_notice_ask else Res.string.friends_notice_invite,
+                invite.from.name,
+                invite.media?.title.orEmpty(),
+            ),
+            acceptLabel = stringResource(if (invite.isAsk) Res.string.friends_allow else Res.string.friends_join),
+            declineLabel = stringResource(Res.string.friends_decline),
+        )
+    }
+    val requests = state.incoming.map { person ->
+        PlayerControlFriendPerson(
+            userId = person.userId,
+            name = person.name,
+            initial = person.name.initial(),
+            imageUrl = person.avatarUrl.orEmpty(),
+            color = person.avatarColor.orEmpty(),
+            acceptText = stringResource(Res.string.friends_notice_request, person.name),
+        )
+    }
+    val rawMessages = if (openChatId != null) chats[openChatId].orEmpty() else emptyList()
+    val newestIndex = rawMessages.lastIndex
+    val mappedMessages = rawMessages.mapIndexed { index, msg ->
+        val previous = rawMessages.getOrNull(index - 1)
+        val showTime = previous == null || msg.sentAt - previous.sentAt > 15 * 60_000L
+        val clock = formatLocalTime(msg.sentAt)
+        val timeText = if (dayOf(msg.sentAt, now) == FriendDay.Today) clock else momentText(msg.sentAt, now)
+        val media = msg.media
+        PlayerControlFriendChatMessage(
+            key = msg.key,
+            body = msg.body,
+            time = if (showTime) timeText else "",
+            showTime = showTime,
+            mine = msg.mine,
+            pending = msg.pending,
+            failed = msg.failed,
+            read = index == newestIndex && msg.mine && msg.read,
+            mediaTitle = media?.title.orEmpty(),
+            mediaSubtitle = media?.releaseInfo.orEmpty(),
+            mediaPoster = media?.poster.orEmpty(),
+            mediaKicker = if (media != null) {
+                stringResource(if (msg.mine) Res.string.friends_you_recommended else Res.string.friends_recommended_you)
+            } else {
+                ""
+            },
+        )
+    }
+    return PlayerControlFriendsState(
+        available = true,
+        pictures = pictures,
+        onlineCount = state.onlineCount,
+        badge = state.badge,
+        invites = invites,
+        requests = requests,
+        friends = friends,
+        activeChatFriendId = openChatId.orEmpty(),
+        chatHasOlder = openChatId != null && openChatId in older,
+        chatMessages = mappedMessages,
+        labels = friendControlLabels(onlineCount = state.onlineCount, activeFriendName = activeFriend?.name),
+    )
+}
+
+@Composable
+private fun friendControlLabels(onlineCount: Int, activeFriendName: String?): Map<String, String> = mapOf(
+    "panelTitle" to stringResource(Res.string.friends_panel_title),
+    "onlineCount" to stringResource(Res.string.friends_online_count, onlineCount),
+    "tabFriends" to stringResource(Res.string.friends_tab_friends),
+    "tabParty" to stringResource(Res.string.friends_tab_party),
+    "empty" to stringResource(Res.string.friends_empty),
+    "groupWatching" to stringResource(Res.string.friends_group_watching),
+    "groupOnline" to stringResource(Res.string.friends_group_online),
+    "groupOffline" to stringResource(Res.string.friends_group_offline),
+    "watchAlong" to stringResource(Res.string.friends_watch_along),
+    "invite" to stringResource(Res.string.friends_invite_party),
+    "accept" to stringResource(Res.string.friends_accept),
+    "decline" to stringResource(Res.string.friends_decline),
+    "watchingNow" to stringResource(Res.string.friends_watching_now),
+    "back" to stringResource(Res.string.friends_back),
+    "chatHint" to stringResource(Res.string.friends_player_chat_hint),
+    "chatEmpty" to activeFriendName?.let { stringResource(Res.string.friends_chat_empty, it) }.orEmpty(),
+    "chatOlder" to stringResource(Res.string.friends_chat_older),
+    "chatNotSent" to stringResource(Res.string.friends_chat_not_sent),
+    "chatRead" to stringResource(Res.string.friends_chat_read),
+    "chatPlaceholder" to stringResource(Res.string.party_chat_placeholder),
+    "chatSend" to stringResource(Res.string.party_chat_send),
+)
 
 @Composable
 private fun partyControlLabels(): Map<String, String> = mapOf(
@@ -259,6 +445,7 @@ private fun partyControlLabels(): Map<String, String> = mapOf(
     "startAction" to stringResource(Res.string.party_start_action),
     "experimental" to stringResource(Res.string.party_experimental),
     "codeLabel" to stringResource(Res.string.party_code_label),
+    "pinLabel" to stringResource(Res.string.wp_party_room_code),
     "copyInvite" to stringResource(Res.string.party_copy_invite),
     "reconnecting" to stringResource(Res.string.party_reconnecting),
     "host" to stringResource(Res.string.party_host),
@@ -293,3 +480,13 @@ private fun String.initial(): String = trim().take(1).uppercase()
 private const val REMOVE_MEMBER_EVENT = "partyRemoveMember:"
 private const val CHAT_SEND_EVENT = "partyChatSend:"
 private const val CHAT_RETRY_EVENT = "partyChatRetry:"
+private const val FRIEND_OPEN_CHAT_EVENT = "friendOpenChat:"
+private const val FRIEND_CHAT_SEND_EVENT = "friendChatSend:"
+private const val FRIEND_CHAT_RETRY_EVENT = "friendChatRetry:"
+private const val FRIEND_CHAT_OLDER_EVENT = "friendChatOlder:"
+private const val FRIEND_WATCH_ALONG_EVENT = "friendWatchAlong:"
+private const val FRIEND_INVITE_EVENT = "friendInvite:"
+private const val FRIEND_INVITE_ACCEPT_EVENT = "friendInviteAccept:"
+private const val FRIEND_INVITE_DECLINE_EVENT = "friendInviteDecline:"
+private const val FRIEND_REQUEST_ACCEPT_EVENT = "friendRequestAccept:"
+private const val FRIEND_REQUEST_DECLINE_EVENT = "friendRequestDecline:"

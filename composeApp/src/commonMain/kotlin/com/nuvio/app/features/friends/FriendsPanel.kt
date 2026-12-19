@@ -61,11 +61,30 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.format.formatLocalTime
+import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsClock
+import com.nuvio.app.features.party.HostOnlyNote
+import com.nuvio.app.features.party.HostSettings
+import com.nuvio.app.features.party.PartyActions
 import com.nuvio.app.features.party.PartyAvatar
+import com.nuvio.app.features.party.PartyChat
+import com.nuvio.app.features.party.PartyChatContent
+import com.nuvio.app.features.party.PartyError
+import com.nuvio.app.features.party.PartyMedia
 import com.nuvio.app.features.party.PartyMember
+import com.nuvio.app.features.party.PartyOverview
+import com.nuvio.app.features.party.PartyRepository
+import com.nuvio.app.features.party.PartyTabs
+import com.nuvio.app.features.party.PartyUiState
+import com.nuvio.app.features.party.SeatsHero
 import com.nuvio.app.features.party.UnreadBadge
+import com.nuvio.app.features.party.displayTitle
+import com.nuvio.app.features.party.isLobby
+import com.nuvio.app.features.party.isValidPartyCode
+import com.nuvio.app.features.party.lobbyPartyMedia
+import com.nuvio.app.features.party.messageRes
+import com.nuvio.app.features.party.normalizePartyCode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -76,6 +95,7 @@ import org.jetbrains.compose.resources.stringResource
 
 sealed interface FriendsPage {
     data object List : FriendsPage
+    data object Party : FriendsPage
     data object Settings : FriendsPage
     data class Person(val userId: String, val together: Boolean = false) : FriendsPage
 }
@@ -83,14 +103,23 @@ sealed interface FriendsPage {
 /** Where the friends list stands; shared by the bar on the right and the small window. */
 object FriendsPanelController {
     val page = MutableStateFlow<FriendsPage>(FriendsPage.List)
+    val lastRootPage = MutableStateFlow<FriendsPage>(FriendsPage.List)
     /** The small window is open. */
     val windowOpen = MutableStateFlow(false)
     /** A title waits for "send to friends". */
     val shareMedia = MutableStateFlow<FriendMedia?>(null)
 
+    /** Opens a top-level tab ([FriendsPage.List] or [FriendsPage.Party]) and remembers it for Back. */
+    fun selectRoot(target: FriendsPage) {
+        if (target == FriendsPage.List || target == FriendsPage.Party) {
+            lastRootPage.value = target
+        }
+        page.value = target
+    }
+
     /** Opens the list at [target], in the bar or, where there is none, in the small window. */
     fun show(target: FriendsPage, inBar: Boolean) {
-        page.value = target
+        selectRoot(target)
         if (inBar) {
             FriendsSettings.update { it.copy(expanded = true) }
         } else {
@@ -105,15 +134,20 @@ internal fun FriendsPanel(
     onClose: () -> Unit,
     closeIcon: ImageVector,
     modifier: Modifier = Modifier,
+    onOpenPartyMedia: (PartyMedia) -> Unit = {},
 ) {
     val state by FriendsRepository.state.collectAsStateWithLifecycle()
+    val partyState by PartyRepository.state.collectAsStateWithLifecycle()
+    val partyUnread by PartyChat.unread.collectAsStateWithLifecycle()
     val page by FriendsPanelController.page.collectAsStateWithLifecycle()
+    val lastRootPage by FriendsPanelController.lastRootPage.collectAsStateWithLifecycle()
     val current = page
     val friend = (current as? FriendsPage.Person)?.let { state.friend(it.userId) }
+    var addingFriend by remember { mutableStateOf(false) }
     // Someone who is no longer a friend has no page.
     LaunchedEffect(current, state.loaded, friend == null) {
         if (current is FriendsPage.Person && state.loaded && friend == null) {
-            FriendsPanelController.page.value = FriendsPage.List
+            FriendsPanelController.selectRoot(FriendsPage.List)
         }
     }
     Column(modifier = modifier) {
@@ -129,7 +163,7 @@ internal fun FriendsPanel(
             current is FriendsPage.Settings -> {
                 PanelHeader(
                     title = stringResource(Res.string.friends_settings_title),
-                    onBack = { FriendsPanelController.page.value = FriendsPage.List },
+                    onBack = { FriendsPanelController.selectRoot(lastRootPage) },
                 ) {
                     PanelIcon(closeIcon, stringResource(Res.string.friends_close), onClose)
                 }
@@ -142,7 +176,452 @@ internal fun FriendsPanel(
                     FriendsSettingsContent(state.me)
                 }
             }
-            else -> FriendsListPage(state = state, onClose = onClose, closeIcon = closeIcon)
+            else -> FriendsRootShell(
+                state = state,
+                partyState = partyState,
+                partyUnread = partyUnread,
+                partySelected = current is FriendsPage.Party,
+                adding = addingFriend,
+                onToggleAdd = {
+                    val opening = !addingFriend || current is FriendsPage.Party
+                    addingFriend = opening
+                    if (opening && current is FriendsPage.Party) {
+                        FriendsPanelController.selectRoot(FriendsPage.List)
+                    }
+                },
+                onClose = onClose,
+                closeIcon = closeIcon,
+                onOpenPartyMedia = onOpenPartyMedia,
+                onOpenMedia = onOpenMedia,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FriendsRootShell(
+    state: FriendsUiState,
+    partyState: PartyUiState,
+    partyUnread: Int,
+    partySelected: Boolean,
+    adding: Boolean,
+    onToggleAdd: () -> Unit,
+    onClose: () -> Unit,
+    closeIcon: ImageVector,
+    onOpenPartyMedia: (PartyMedia) -> Unit,
+    onOpenMedia: (FriendMedia) -> Unit,
+) {
+    val tokens = MaterialTheme.nuvio
+    val partyActive = partyState.party != null
+    Column(modifier = Modifier.fillMaxSize()) {
+        PanelHeader(
+            title = stringResource(Res.string.friends_title),
+            subtitle = stringResource(Res.string.friends_online_count, state.onlineCount),
+        ) {
+            PanelIcon(Icons.Rounded.PersonAdd, stringResource(Res.string.friends_add), onToggleAdd, active = adding && !partySelected)
+            PanelIcon(Icons.Rounded.Settings, stringResource(Res.string.friends_settings_title), {
+                FriendsPanelController.page.value = FriendsPage.Settings
+            })
+            PanelIcon(closeIcon, stringResource(Res.string.friends_close), onClose)
+        }
+        FriendsModeTabs(
+            partySelected = partySelected,
+            partyActive = partyActive,
+            partyUnread = partyUnread,
+            friendsBadge = state.badge,
+            onSelectParty = { party ->
+                FriendsPanelController.selectRoot(if (party) FriendsPage.Party else FriendsPage.List)
+            },
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+        if (partySelected) {
+            FriendsPartyPage(
+                state = partyState,
+                unread = partyUnread,
+                onOpenPartyMedia = onOpenPartyMedia,
+                onOpenMedia = onOpenMedia,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        } else {
+            FriendsListPage(
+                state = state,
+                adding = adding,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FriendsModeTabs(
+    partySelected: Boolean,
+    partyActive: Boolean,
+    partyUnread: Int,
+    friendsBadge: Int,
+    onSelectParty: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.nuvio
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(tokens.colors.surfaceCard)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        FriendsModeTab(
+            label = stringResource(Res.string.friends_tab_friends),
+            selected = !partySelected,
+            badge = friendsBadge,
+            liveDot = false,
+            modifier = Modifier.weight(1f),
+            onClick = { onSelectParty(false) },
+        )
+        FriendsModeTab(
+            label = stringResource(Res.string.friends_tab_party),
+            selected = partySelected,
+            badge = if (partyActive) partyUnread else 0,
+            liveDot = partyActive && partyUnread == 0,
+            modifier = Modifier.weight(1f),
+            onClick = { onSelectParty(true) },
+        )
+    }
+}
+
+@Composable
+private fun FriendsModeTab(
+    label: String,
+    selected: Boolean,
+    badge: Int,
+    liveDot: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val tokens = MaterialTheme.nuvio
+    Row(
+        modifier = modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) tokens.colors.textPrimary.copy(alpha = 0.12f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) tokens.colors.textPrimary else tokens.colors.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (badge > 0) {
+            UnreadBadge(count = badge)
+        } else if (liveDot) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(tokens.colors.success),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FriendsPartyPage(
+    state: PartyUiState,
+    unread: Int,
+    onOpenPartyMedia: (PartyMedia) -> Unit,
+    onOpenMedia: (FriendMedia) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val party = state.party
+    val available by PartyRepository.available.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var showChat by remember { mutableStateOf(false) }
+    val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
+    val pictures = preferences.partyLook == FriendsLook.Pictures
+
+    if (party == null) {
+        LaunchedEffect(Unit) { showChat = false }
+        FriendsPartyStartContent(
+            busy = state.busy,
+            isSupported = available,
+            canStart = PartyRepository.canUse,
+            onStart = {
+                scope.launch {
+                    val error = PartyRepository.create(lobbyPartyMedia())
+                    if (error != null) NuvioToastController.show(getString(error.messageRes))
+                }
+            },
+            onJoined = { joined ->
+                if (!joined.media.isLobby()) onOpenPartyMedia(joined.media)
+            },
+            modifier = modifier,
+        )
+        return
+    }
+
+    val lobby = party.media.isLobby()
+    var lobbyDetails by remember(party.id, lobby) { mutableStateOf(false) }
+    if (pictures && lobby && !lobbyDetails) {
+        LobbyRoom(
+            party = party,
+            onOpenMedia = onOpenMedia,
+            onDetails = { lobbyDetails = true },
+            modifier = modifier,
+        )
+        return
+    }
+    // The waiting room with pictures already has the chat; here are only its settings.
+    val lobbySettings = pictures && lobby
+    val movieCard = pictures && !lobby
+    Column(modifier = modifier) {
+        if (lobbySettings) {
+            PanelHeader(
+                title = stringResource(Res.string.party_lobby_details),
+                onBack = { lobbyDetails = false },
+            ) {}
+        }
+        if (movieCard) {
+            PartyMovieCard(
+                media = party.media,
+                onClick = { onOpenPartyMedia(party.media) },
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp),
+            )
+        }
+        if (!lobbySettings) PartyTabs(
+            chatSelected = showChat,
+            unread = unread,
+            onSelect = { showChat = it },
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+        if (showChat && !lobbySettings) {
+            PartyChatContent(
+                members = party.members,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+            )
+        } else {
+            val tokens = MaterialTheme.nuvio
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (!movieCard && !lobbySettings) Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tokens.colors.surfaceCard)
+                        .then(
+                            if (!party.media.isLobby()) {
+                                Modifier.clickable { onOpenPartyMedia(party.media) }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (party.media.isLobby()) Res.string.party_lobby_kicker else Res.string.party_lobby_watching_kicker,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tokens.colors.accent,
+                    )
+                    Text(
+                        text = if (party.media.isLobby()) {
+                            stringResource(if (party.isHost) Res.string.party_lobby_host_hint else Res.string.party_lobby_guest_hint)
+                        } else {
+                            party.media.displayTitle()
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = tokens.colors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (lobby && !lobbySettings) LobbyPoll(party = party, onOpenMedia = onOpenMedia, showHint = false)
+
+                PartyOverview(
+                    party = party,
+                    ringColor = tokens.colors.surface,
+                    onRemove = { member -> PartyRepository.removeMember(member.id) },
+                    tiles = pictures,
+                )
+
+                if (party.isHost) {
+                    HostSettings(
+                        party = party,
+                        onHostOnlyChange = PartyRepository::setHostOnly,
+                        onSharingChange = PartyRepository::setSharing,
+                    )
+                } else if (party.hostOnly) {
+                    HostOnlyNote()
+                }
+
+                Column(
+                    modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!party.media.isLobby()) {
+                        PanelButton(
+                            text = stringResource(Res.string.party_watch_with_party),
+                            primary = true,
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            onClick = { onOpenPartyMedia(party.media) },
+                        )
+                    }
+                    PartyActions(
+                        party = party,
+                        onLeave = PartyRepository::leave,
+                        onEnd = PartyRepository::end,
+                        buttonModifier = Modifier.height(38.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FriendsPartyStartContent(
+    busy: Boolean,
+    isSupported: Boolean,
+    canStart: Boolean,
+    onStart: () -> Unit,
+    onJoined: (com.nuvio.app.features.party.ActiveParty) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.nuvio
+    val scope = rememberCoroutineScope()
+    var code by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<PartyError?>(null) }
+    val blockedText = when {
+        !isSupported -> stringResource(Res.string.party_unavailable)
+        !canStart -> stringResource(Res.string.party_sign_in_required)
+        else -> null
+    }
+    val joinAction = {
+        if (!busy && blockedText == null && isValidPartyCode(code)) {
+            error = null
+            scope.launch {
+                val result = PartyRepository.join(code)
+                val joined = PartyRepository.state.value.party
+                if (result == null && joined != null) {
+                    code = ""
+                    onJoined(joined)
+                } else {
+                    error = result ?: PartyError.Network
+                }
+            }
+        }
+    }
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SeatsHero(
+            size = 52.dp,
+            ringColor = tokens.colors.surface,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        Text(
+            text = stringResource(Res.string.party_start_title),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = tokens.colors.textPrimary,
+        )
+        Text(
+            text = stringResource(Res.string.party_lobby_description),
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.colors.textSecondary,
+        )
+        if (blockedText != null) {
+            Text(
+                text = blockedText,
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.colors.textMuted,
+            )
+        } else {
+            PanelButton(
+                text = stringResource(Res.string.party_start_action),
+                primary = true,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(38.dp),
+                onClick = onStart,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp)
+                .height(1.dp)
+                .background(tokens.colors.borderDefault),
+        )
+
+        Text(
+            text = stringResource(Res.string.party_join_section_title),
+            style = MaterialTheme.typography.labelMedium,
+            color = tokens.colors.textMuted,
+        )
+        PanelTextField(
+            value = code,
+            onValueChange = { value ->
+                code = normalizePartyCode(value).take(com.nuvio.app.features.party.PARTY_CODE_LENGTH)
+                error = null
+            },
+            placeholder = stringResource(Res.string.party_join_code_placeholder),
+            onDone = joinAction,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        error?.let { partyError ->
+            Text(
+                text = stringResource(partyError.messageRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.colors.danger,
+            )
+        }
+        PanelButton(
+            text = stringResource(Res.string.party_join_action),
+            enabled = !busy && blockedText == null && isValidPartyCode(code),
+            modifier = Modifier.fillMaxWidth().height(36.dp),
+            onClick = joinAction,
+        )
+        Text(
+            text = stringResource(Res.string.party_join_friends_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.colors.textMuted,
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(tokens.colors.surfaceCard)
+                .padding(12.dp),
+        ) {
+            Text(
+                text = stringResource(Res.string.party_lobby_tip),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.colors.textSecondary,
+            )
         }
     }
 }
@@ -150,56 +629,52 @@ internal fun FriendsPanel(
 @Composable
 private fun FriendsListPage(
     state: FriendsUiState,
-    onClose: () -> Unit,
-    closeIcon: ImageVector,
+    adding: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.nuvio
-    var adding by remember { mutableStateOf(false) }
     val now = rememberServerNow()
-    Column(modifier = Modifier.fillMaxSize()) {
-        PanelHeader(
-            title = stringResource(Res.string.friends_title),
-            subtitle = stringResource(Res.string.friends_online_count, state.onlineCount),
-        ) {
-            PanelIcon(Icons.Rounded.PersonAdd, stringResource(Res.string.friends_add), { adding = !adding }, active = adding)
-            PanelIcon(Icons.Rounded.Settings, stringResource(Res.string.friends_settings_title), {
-                FriendsPanelController.page.value = FriendsPage.Settings
-            })
-            PanelIcon(closeIcon, stringResource(Res.string.friends_close), onClose)
+    val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
+    val pictures = preferences.listLook == FriendsLook.Pictures
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (adding) {
+            item(key = "add") { AddFriend(outgoing = state.outgoing) }
         }
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            if (adding) {
-                item(key = "add") { AddFriend(outgoing = state.outgoing) }
+        items(state.invites, key = { "invite-${it.id}" }) { InviteCard(it) }
+        items(state.incoming, key = { "request-${it.userId}" }) { RequestCard(it) }
+        if (state.loaded && state.friends.isEmpty()) {
+            item(key = "empty") {
+                Text(
+                    text = stringResource(Res.string.friends_empty),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.colors.textMuted,
+                    textAlign = TextAlign.Center,
+                )
             }
-            items(state.invites, key = { "invite-${it.id}" }) { InviteCard(it) }
-            items(state.incoming, key = { "request-${it.userId}" }) { RequestCard(it) }
-            if (state.loaded && state.friends.isEmpty()) {
-                item(key = "empty") {
-                    Text(
-                        text = stringResource(Res.string.friends_empty),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.colors.textMuted,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+        }
+        FriendStatus.entries.forEach { status ->
+            val group = state.friends.filter { it.status == status }
+            if (group.isEmpty()) return@forEach
+            item(key = "header-${status.name}") {
+                Text(
+                    text = "${stringResource(status.titleRes)} · ${group.size}",
+                    modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 4.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tokens.colors.textMuted,
+                )
             }
-            FriendStatus.entries.forEach { status ->
-                val group = state.friends.filter { it.status == status }
-                if (group.isEmpty()) return@forEach
-                item(key = "header-${status.name}") {
-                    Text(
-                        text = "${stringResource(status.titleRes)} · ${group.size}",
-                        modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 4.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.colors.textMuted,
-                    )
+            items(group, key = { it.userId }) { friend ->
+                val activity = friend.activity
+                if (pictures && activity != null) {
+                    FriendMovieCard(friend, activity, now)
+                } else {
+                    FriendRow(friend, now, pictures)
                 }
-                items(group, key = { it.userId }) { FriendRow(it, now) }
             }
         }
     }
@@ -213,7 +688,7 @@ private val FriendStatus.titleRes: StringResource
     }
 
 @Composable
-private fun FriendRow(friend: Friend, now: Long) {
+private fun FriendRow(friend: Friend, now: Long, pictures: Boolean) {
     val tokens = MaterialTheme.nuvio
     val activity = friend.activity
     Column(
@@ -259,6 +734,8 @@ private fun FriendRow(friend: Friend, now: Long) {
                 UnreadBadge(count = friend.unread)
             } else if (activity != null && friend.canAsk) {
                 WatchAlongButton(friend)
+            } else if (pictures) {
+                friend.lastWatched?.let { LastWatchedPicture(it.media) }
             }
         }
         activity?.progress(now)?.let { ProgressLine(it) }
@@ -424,6 +901,11 @@ internal fun FriendsSettingsContent(me: FriendsMe) {
         FriendsPanelController.windowOpen.value = false
     }
 
+    SettingsHeading(stringResource(Res.string.friends_look_list))
+    LookRows(preferences.listLook) { look -> FriendsSettings.update { it.copy(listLook = look) } }
+    SettingsHeading(stringResource(Res.string.friends_look_party))
+    LookRows(preferences.partyLook) { look -> FriendsSettings.update { it.copy(partyLook = look) } }
+
     SettingsHeading(stringResource(Res.string.friends_notifications))
     SwitchRow(stringResource(Res.string.friends_notify_messages), preferences.notifyMessages) { on ->
         FriendsSettings.update { it.copy(notifyMessages = on) }
@@ -455,6 +937,12 @@ internal fun FriendsSettingsContent(me: FriendsMe) {
         FriendsRepository.setVisibility(FriendsMe.VISIBILITY_HIDDEN)
     }
     SwitchRow(stringResource(Res.string.friends_share_library), me.shareLibrary, FriendsRepository::setShareLibrary)
+}
+
+@Composable
+private fun LookRows(selected: FriendsLook, onSelect: (FriendsLook) -> Unit) {
+    ChoiceRow(stringResource(Res.string.friends_look_pictures), selected == FriendsLook.Pictures) { onSelect(FriendsLook.Pictures) }
+    ChoiceRow(stringResource(Res.string.friends_look_minimal), selected == FriendsLook.Minimal) { onSelect(FriendsLook.Minimal) }
 }
 
 @Composable
@@ -761,9 +1249,10 @@ internal fun MediaRow(
 
 /** Server time, refreshed often enough for progress lines and "5 min ago". */
 @Composable
-internal fun rememberServerNow(): Long {
+internal fun rememberServerNow(active: Boolean = true): Long {
     var now by remember { mutableLongStateOf(FriendsRepository.serverNowMs()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
         while (true) {
             now = FriendsRepository.serverNowMs()
             delay(10_000)

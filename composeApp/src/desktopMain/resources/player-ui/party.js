@@ -4,8 +4,30 @@ const partyPillStack = document.getElementById("partyPillStack");
 const partyPillText = document.getElementById("partyPillText");
 const partyModal = document.getElementById("partyModal");
 const partyPanel = partyModal.querySelector(".party-panel");
+const partyBackButton = document.getElementById("partyBackButton");
 const partyPanelTitle = document.getElementById("partyPanelTitle");
+const partyPanelSubtitle = document.getElementById("partyPanelSubtitle");
+const partyHeaderInviteButton = document.getElementById("partyHeaderInviteButton");
 const partyCloseButton = document.getElementById("partyCloseButton");
+const partyRootTabs = document.getElementById("partyRootTabs");
+const partyRootTabIndicator = document.getElementById("partyRootTabIndicator");
+const partyRootTabFriends = document.getElementById("partyRootTabFriends");
+const partyRootTabParty = document.getElementById("partyRootTabParty");
+const partyRootFriendsBadge = document.getElementById("partyRootFriendsBadge");
+const partyRootPartyLiveDot = document.getElementById("partyRootPartyLiveDot");
+const partyRootPartyBadge = document.getElementById("partyRootPartyBadge");
+const partyFriendsView = document.getElementById("partyFriendsView");
+const partyFriendsList = document.getElementById("partyFriendsList");
+const partyFriendChat = document.getElementById("partyFriendChat");
+const partyFriendWatching = document.getElementById("partyFriendWatching");
+const partyFriendChatScroll = document.getElementById("partyFriendChatScroll");
+const partyFriendOlderWrap = document.getElementById("partyFriendOlderWrap");
+const partyFriendOlderButton = document.getElementById("partyFriendOlderButton");
+const partyFriendChatList = document.getElementById("partyFriendChatList");
+const partyFriendChatEmpty = document.getElementById("partyFriendChatEmpty");
+const partyFriendChatEmptyTitle = document.getElementById("partyFriendChatEmptyTitle");
+const partyFriendChatInput = document.getElementById("partyFriendChatInput");
+const partyFriendChatSend = document.getElementById("partyFriendChatSend");
 const partyBody = document.getElementById("partyBody");
 const partyConfirm = document.getElementById("partyConfirm");
 const partyConfirmTitle = document.getElementById("partyConfirmTitle");
@@ -48,6 +70,12 @@ let partyCopiedTimer = 0;
 let partyConfirmHandler = null;
 let partyConfirmClosesPanel = false;
 let partyTab = "party";
+let partyRootTab = "friends";
+let selectedFriendId = "";
+let friendsListSignature = "";
+let friendChatSignature = "";
+let friendChatLastId = "";
+let friendChatComposerFrame = 0;
 let partyChatSentVisible = false;
 let partyChatReady = false;
 let partyChatNewestKey = "";
@@ -58,6 +86,17 @@ let partyChatComposerFrame = 0;
 const partyChatRows = new Map();
 
 const currentParty = () => (state.party && typeof state.party === "object" ? state.party : {});
+
+const currentFriends = () => {
+  const f = currentParty().friends;
+  return f && typeof f === "object" ? f : {};
+};
+
+const friendLabel = (key, fallback = "") => {
+  const labels = currentFriends().labels;
+  const value = labels && typeof labels === "object" ? labels[key] : "";
+  return String(value || fallback);
+};
 
 const partyLabel = (key, fallback = "") => {
   const labels = currentParty().labels;
@@ -269,21 +308,6 @@ const dismissPartyConfirm = () => {
   if (closesPanel) closePlayerModal();
 };
 
-/** The host opened another title while friends are in the party. */
-const askPartySwitch = party => {
-  if (!party.switchMessage) return;
-  if (activeModal !== "party") openPlayerModal("party");
-  setPartyTab("party");
-  showPartyConfirm({
-    title: partyLabel("switchTitle"),
-    message: party.switchMessage,
-    confirmLabel: partyLabel("switchConfirm"),
-    danger: false,
-    closesPanel: true,
-    onConfirm: () => send("partySwitch", 0),
-  });
-};
-
 const isPartyConfirmOpen = () => activeModal === "party" && !partyConfirm.hidden;
 
 const buildPartyStart = party => {
@@ -314,6 +338,15 @@ const buildPartyStart = party => {
   }
   content.appendChild(partyElement("p", "party-experimental", partyLabel("experimental")));
   return content;
+};
+
+const buildPartyPin = party => {
+  const pin = String(party.pin || "").trim();
+  if (!pin) return null;
+  const section = partyElement("div", "party-pin-section");
+  section.appendChild(partyElement("div", "party-label", partyLabel("pinLabel", "Room code")));
+  section.appendChild(partyElement("div", "party-pin-digits", pin.split("").join(" ")));
+  return section;
 };
 
 const buildPartyCode = party => {
@@ -357,7 +390,7 @@ const confirmPartyRemoval = member => showPartyConfirm({
 });
 
 const buildPartyMembers = party => {
-  const section = partyElement("div", "party-members");
+  const section = partyElement("div", party.pictures ? "party-members tiles" : "party-members");
   const members = partyMembers();
   const total = Math.max(0, Number(party.maxMembers) || 0);
   const header = partyElement("div", "party-members-header");
@@ -431,8 +464,31 @@ const closeAndSendParty = type => {
   send(type, 0);
 };
 
+// A film picture with a dark strip at the bottom that carries the text.
+const buildPictureCard = (tag, picture, content) => {
+  const card = partyElement(tag, picture ? "picture-card" : "picture-card no-picture");
+  if (picture) {
+    const image = document.createElement("img");
+    image.alt = "";
+    image.decoding = "sync";
+    image.addEventListener("error", () => {
+      image.remove();
+      card.classList.add("no-picture");
+    });
+    image.src = picture;
+    card.appendChild(image);
+  }
+  const strip = partyElement("div", "picture-card-strip");
+  strip.appendChild(content);
+  card.appendChild(strip);
+  return card;
+};
+
 const buildPartyContent = party => {
   const content = partyElement("div", "party-content");
+  if (party.pictures && party.pictureTitle) {
+    content.appendChild(buildPictureCard("div", party.picture, partyElement("div", "picture-card-title", party.pictureTitle)));
+  }
   const behind = String(party.behindTitle || "").trim();
   if (behind) {
     const section = partyElement("div", "party-section");
@@ -442,6 +498,8 @@ const buildPartyContent = party => {
   }
 
   const overview = partyElement("div", "party-overview");
+  const pinSection = buildPartyPin(party);
+  if (pinSection) overview.appendChild(pinSection);
   overview.appendChild(buildPartyCode(party));
   overview.appendChild(buildPartyMembers(party));
   content.appendChild(overview);
@@ -496,7 +554,11 @@ const partyEncodeText = text => {
 };
 
 const syncPartyChatVisible = () => {
-  const wanted = activeModal === "party" && Boolean(currentParty().active) && partyTab === "chat" && !state.isInPip;
+  const wanted = activeModal === "party" &&
+    partyRootTab === "party" &&
+    Boolean(currentParty().active) &&
+    partyTab === "chat" &&
+    !state.isInPip;
   if (wanted === partyChatSentVisible) return;
   partyChatSentVisible = wanted;
   send("partyChatVisible", wanted ? 1 : 0);
@@ -722,25 +784,345 @@ const setPartyTab = tab => {
 };
 
 const onPartyModalOpened = () => {
-  if (partyUnreadCount() > 0) partyTab = "chat";
+  send("partyModalOpen", 1);
+  if (!currentFriends().available) {
+    partyRootTab = "party";
+    selectedFriendId = "";
+  }
+  if (partyRootTab === "party" && partyUnreadCount() > 0) partyTab = "chat";
+};
+
+// Unread messages, "watch along" or "invite"; false when there is nothing to show.
+const appendFriendAction = (main, friend) => {
+  if (Number(friend.unread) > 0) {
+    const badge = partyElement("span", "party-unread");
+    badge.appendChild(partyElement("span", "party-unread-count", Number(friend.unread) > 9 ? "9+" : String(friend.unread)));
+    main.appendChild(badge);
+  } else if (friend.canAsk) {
+    main.appendChild(partyButtonElement(friendLabel("watchAlong", "Watch along"), "mini primary", `ask:${friend.userId}`, () => {
+      send(`friendWatchAlong:${friend.userId}`, 0);
+    }));
+  } else if (friend.canInvite) {
+    main.appendChild(partyButtonElement(friendLabel("invite", "Invite"), "mini", `invite:${friend.userId}`, () => {
+      send(`friendInvite:${friend.userId}`, 0);
+    }));
+  } else {
+    return false;
+  }
+  return true;
+};
+
+const friendProgressBar = fraction => {
+  const value = Math.max(0, Math.min(1, Number(fraction)));
+  const track = partyElement("div", "friend-progress");
+  const fill = partyElement("span", "friend-progress-fill");
+  fill.style.width = `${Math.round(value * 100)}%`;
+  track.appendChild(fill);
+  return track;
+};
+
+const buildFriendAvatarNode = (item, size, presenceClass = "") =>
+  buildPartyAvatar(
+    { initial: item.initial, imageUrl: item.imageUrl, color: item.color },
+    size,
+    presenceClass,
+  );
+
+const openFriendChat = userId => {
+  selectedFriendId = userId;
+  friendChatSignature = "";
+  friendChatLastId = "";
+  partyFriendChatInput.value = "";
+  partyFriendChatInput.style.height = "auto";
+  partyFriendChatSend.disabled = true;
+  send(`friendOpenChat:${userId}`, 0);
+  if (activeModal === "party") renderPartyModal();
+  window.setTimeout(() => partyFriendChatInput.focus({ preventScroll: true }), 40);
+};
+
+const closeFriendChat = () => {
+  if (!selectedFriendId) return;
+  selectedFriendId = "";
+  friendChatSignature = "";
+  friendChatLastId = "";
+  send("friendCloseChat", 0);
+  if (activeModal === "party") renderPartyModal();
+};
+
+const buildFriendInviteCard = invite => {
+  const card = partyElement("div", "friend-card");
+  const top = partyElement("div", "friend-card-top");
+  top.appendChild(buildFriendAvatarNode(invite, 34));
+  top.appendChild(partyElement("div", "friend-card-text", invite.text || ""));
+  card.appendChild(top);
+  const actions = partyElement("div", "friend-card-actions");
+  actions.appendChild(partyButtonElement(invite.acceptLabel || friendLabel("accept"), "mini primary", `inviteAccept:${invite.id}`, () => {
+    send(`friendInviteAccept:${invite.id}`, 0);
+  }));
+  actions.appendChild(partyButtonElement(invite.declineLabel || friendLabel("decline"), "mini", `inviteDecline:${invite.id}`, () => {
+    send(`friendInviteDecline:${invite.id}`, 0);
+  }));
+  card.appendChild(actions);
+  return card;
+};
+
+const buildFriendRequestCard = person => {
+  const card = partyElement("div", "friend-card");
+  const top = partyElement("div", "friend-card-top");
+  top.appendChild(buildFriendAvatarNode(person, 34));
+  top.appendChild(partyElement("div", "friend-card-text", person.acceptText || person.name || ""));
+  card.appendChild(top);
+  const actions = partyElement("div", "friend-card-actions");
+  actions.appendChild(partyButtonElement(friendLabel("accept", "Accept"), "mini primary", `reqAccept:${person.userId}`, () => {
+    send(`friendRequestAccept:${person.userId}`, 0);
+  }));
+  actions.appendChild(partyButtonElement(friendLabel("decline", "Decline"), "mini", `reqDecline:${person.userId}`, () => {
+    send(`friendRequestDecline:${person.userId}`, 0);
+  }));
+  card.appendChild(actions);
+  return card;
+};
+
+const buildFriendMovieCard = friend => {
+  const content = partyElement("div", "friend-list-main");
+  content.appendChild(buildFriendAvatarNode(friend, 32));
+  const copy = partyElement("div", "friend-copy");
+  copy.appendChild(partyElement("div", "picture-card-title", friend.watchingTitle));
+  copy.appendChild(partyElement("div", "picture-card-detail", friend.cardText || friend.name || ""));
+  content.appendChild(copy);
+  appendFriendAction(content, friend);
+  const card = buildPictureCard("button", friend.picture, content);
+  card.type = "button";
+  card.addEventListener("click", event => {
+    event.stopPropagation();
+    openFriendChat(friend.userId);
+  });
+  if (Number(friend.progress) >= 0) card.appendChild(friendProgressBar(friend.progress));
+  return card;
+};
+
+const buildFriendListRow = friend => {
+  const row = partyElement("button", "friend-list-row");
+  row.type = "button";
+  row.addEventListener("click", event => {
+    event.stopPropagation();
+    openFriendChat(friend.userId);
+  });
+  const main = partyElement("div", "friend-list-main");
+  const presence = friend.status === "watching" ? "watching" : friend.status === "online" ? "online" : "offline";
+  main.appendChild(buildFriendAvatarNode(friend, 38, presence));
+  const copy = partyElement("div", "friend-copy");
+  copy.appendChild(partyElement("div", friend.status === "offline" ? "friend-name offline" : "friend-name", friend.name || ""));
+  copy.appendChild(partyElement("div", friend.status === "watching" ? "friend-sub watching" : "friend-sub", friend.statusText || ""));
+  if (friend.lastWatchedText) {
+    copy.appendChild(partyElement("div", "friend-last", friend.lastWatchedText));
+  }
+  main.appendChild(copy);
+  if (!appendFriendAction(main, friend) && currentFriends().pictures && friend.picture) {
+    const image = partyElement("img", "friend-last-picture");
+    image.alt = "";
+    image.decoding = "sync";
+    image.addEventListener("error", () => image.remove());
+    image.src = friend.picture;
+    main.appendChild(image);
+  }
+  row.appendChild(main);
+  if (Number(friend.progress) >= 0) {
+    row.appendChild(friendProgressBar(friend.progress));
+  }
+  return row;
+};
+
+const renderFriendsList = friends => {
+  const invites = normalizeItems(friends.invites);
+  const requests = normalizeItems(friends.requests);
+  const items = normalizeItems(friends.friends);
+  const sig = JSON.stringify({ invites, requests, items, pictures: friends.pictures, labels: friends.labels || {} });
+  if (sig === friendsListSignature) return;
+  friendsListSignature = sig;
+  const scrollTop = partyFriendsList.scrollTop;
+  partyFriendsList.textContent = "";
+  invites.forEach(inv => partyFriendsList.appendChild(buildFriendInviteCard(inv)));
+  requests.forEach(req => partyFriendsList.appendChild(buildFriendRequestCard(req)));
+  if (!items.length && !invites.length && !requests.length) {
+    partyFriendsList.appendChild(partyElement("p", "party-note friend-empty-note", friendLabel("empty")));
+    return;
+  }
+  const groups = [
+    ["watching", friendLabel("groupWatching", "Watching")],
+    ["online", friendLabel("groupOnline", "Online")],
+    ["offline", friendLabel("groupOffline", "Offline")],
+  ];
+  groups.forEach(([key, title]) => {
+    const group = items.filter(f => f.status === key);
+    if (!group.length) return;
+    partyFriendsList.appendChild(partyElement("div", "friend-group-label", `${title} · ${group.length}`));
+    group.forEach(friend => partyFriendsList.appendChild(
+      friends.pictures && friend.watchingTitle ? buildFriendMovieCard(friend) : buildFriendListRow(friend),
+    ));
+  });
+  const hint = friendLabel("chatHint");
+  if (hint) partyFriendsList.appendChild(partyElement("div", "friend-footer-hint", hint));
+  partyFriendsList.scrollTop = scrollTop;
+};
+
+const renderFriendWatchingCard = friend => {
+  if (!friend || !friend.watchingTitle) {
+    partyFriendWatching.hidden = true;
+    partyFriendWatching.textContent = "";
+    return;
+  }
+  partyFriendWatching.hidden = false;
+  partyFriendWatching.textContent = "";
+  const copy = partyElement("div", "friend-watching-copy");
+  copy.appendChild(partyElement("div", "friend-watching-kicker", friendLabel("watchingNow", "Watching now")));
+  copy.appendChild(partyElement("div", "friend-watching-title", friend.watchingTitle));
+  if (friend.partyLabel) {
+    copy.appendChild(partyElement("div", "friend-sub", friend.partyLabel));
+  }
+  partyFriendWatching.appendChild(copy);
+  if (friend.canAsk) {
+    partyFriendWatching.appendChild(partyButtonElement(friendLabel("watchAlong", "Watch along"), "mini primary", `askChat:${friend.userId}`, () => {
+      send(`friendWatchAlong:${friend.userId}`, 0);
+    }));
+  }
+};
+
+const renderFriendChatView = (friends, friend) => {
+  renderFriendWatchingCard(friend);
+  partyFriendOlderButton.textContent = friendLabel("chatOlder", "Older messages");
+  partyFriendOlderWrap.hidden = !friends.chatHasOlder || friends.activeChatFriendId !== friend.userId;
+  partyFriendChatEmptyTitle.textContent = friendLabel("chatEmpty");
+  partyFriendChatInput.placeholder = friendLabel("chatPlaceholder", "Message");
+  partyFriendChatSend.setAttribute("aria-label", friendLabel("chatSend", "Send"));
+  // Until the app has switched chats, these are still the messages of the friend opened before.
+  const chatReady = friends.activeChatFriendId === friend.userId;
+  const messages = chatReady ? normalizeItems(friends.chatMessages) : [];
+  const sig = JSON.stringify({ id: friend.userId, ready: chatReady, hasOlder: friends.chatHasOlder, messages, watching: friend.watchingTitle, canAsk: friend.canAsk });
+  if (sig === friendChatSignature) return;
+  friendChatSignature = sig;
+  const wasAtBottom = friendChatLastId !== friend.userId ||
+    (partyFriendChatScroll.scrollHeight - partyFriendChatScroll.scrollTop - partyFriendChatScroll.clientHeight) <= 32;
+  partyFriendChatList.textContent = "";
+  partyFriendChatEmpty.hidden = !chatReady || messages.length > 0;
+  messages.forEach(msg => {
+    const row = partyElement("div", msg.mine ? "party-chat-row mine starts-group ends-group" : "party-chat-row starts-group ends-group");
+    if (msg.showTime && msg.time) {
+      row.appendChild(partyElement("div", "party-chat-time", msg.time));
+    }
+    if (msg.mediaTitle) {
+      const card = partyElement("div", "friend-rec-bubble");
+      if (msg.mediaKicker) card.appendChild(partyElement("div", "friend-rec-kicker", msg.mediaKicker));
+      const meta = partyElement("div", "friend-rec-meta");
+      meta.appendChild(partyElement("div", "friend-rec-title", msg.mediaTitle));
+      if (msg.mediaSubtitle) meta.appendChild(partyElement("div", "friend-sub", msg.mediaSubtitle));
+      card.appendChild(meta);
+      if (msg.body) card.appendChild(partyElement("div", "friend-rec-note", msg.body));
+      row.appendChild(card);
+    } else {
+      const bubble = partyElement("div", msg.pending || msg.failed ? "party-chat-bubble pending" : "party-chat-bubble", msg.body || "");
+      row.appendChild(bubble);
+    }
+    if (msg.failed) {
+      const retry = partyAction(partyElement("button", "party-chat-failed", friendLabel("chatNotSent")), `fretry:${msg.key}`, () => {
+        send(`friendChatRetry:${friend.userId}:${msg.key}`, 0);
+      });
+      row.appendChild(retry);
+    } else if (msg.read) {
+      row.appendChild(partyElement("div", "friend-chat-read", friendLabel("chatRead", "Read")));
+    }
+    partyFriendChatList.appendChild(row);
+  });
+  friendChatLastId = friend.userId;
+  if (wasAtBottom) {
+    partyFriendChatScroll.scrollTop = partyFriendChatScroll.scrollHeight;
+  }
+};
+
+const renderRootTabs = friends => {
+  const showRootTabs = Boolean(friends.available) && !selectedFriendId;
+  partyRootTabs.hidden = !showRootTabs;
+  if (!showRootTabs) return;
+  const party = currentParty();
+  const isParty = partyRootTab === "party";
+  partyRootTabFriends.firstElementChild.textContent = friendLabel("tabFriends", "Friends");
+  partyRootTabParty.firstElementChild.textContent = friendLabel("tabParty", "Watch party");
+  partyRootTabFriends.classList.toggle("selected", !isParty);
+  partyRootTabParty.classList.toggle("selected", isParty);
+  partyRootTabIndicator.classList.toggle("chat", isParty);
+  updatePartyBadge(partyRootFriendsBadge, Number(friends.badge) || 0);
+  const unread = partyUnreadCount();
+  updatePartyBadge(partyRootPartyBadge, unread);
+  partyRootPartyLiveDot.hidden = !(Boolean(party.active) && unread === 0);
 };
 
 const partyPanelSignature = party => JSON.stringify({
   ...party,
   chat: null,
+  friends: null,
   pillMessage: "",
   pillPinned: false,
   message: "",
   messageToken: 0,
   panelToken: 0,
-  switchPromptToken: 0,
   copied: partyCopiedUntil > Date.now(),
 });
 
 const renderPartyModal = () => {
-  partyPanelTitle.textContent = partyLabel("title", "Watch party");
-  partyCloseButton.textContent = partyLabel("close", "Close");
   const party = currentParty();
+  const friends = currentFriends();
+  if (!friends.available) {
+    partyRootTab = "party";
+    selectedFriendId = "";
+  }
+  const activeFriend = selectedFriendId
+    ? normalizeItems(friends.friends).find(f => f.userId === selectedFriendId) || null
+    : null;
+  if (selectedFriendId && !activeFriend) {
+    selectedFriendId = "";
+    send("friendCloseChat", 0);
+  }
+  const inFriendChat = Boolean(activeFriend) && partyRootTab === "friends";
+  partyBackButton.hidden = !inFriendChat;
+  partyHeaderInviteButton.hidden = !(inFriendChat && party.active);
+  partyCloseButton.textContent = partyLabel("close", "Close");
+  if (inFriendChat) {
+    partyPanelTitle.textContent = activeFriend.name || "";
+    const sub = activeFriend.statusText || "";
+    partyPanelSubtitle.textContent = sub;
+    partyPanelSubtitle.hidden = !sub;
+    partyHeaderInviteButton.textContent = friendLabel("invite", "Invite");
+  } else if (partyRootTab === "friends" && friends.available) {
+    partyPanelTitle.textContent = friendLabel("panelTitle", "Friends & Watch Party");
+    const onlineText = friendLabel("onlineCount");
+    partyPanelSubtitle.textContent = onlineText;
+    partyPanelSubtitle.hidden = !onlineText;
+  } else {
+    partyPanelTitle.textContent = partyLabel("title", "Watch party");
+    partyPanelSubtitle.hidden = true;
+    partyPanelSubtitle.textContent = "";
+  }
+
+  renderRootTabs(friends);
+
+  const showFriends = Boolean(friends.available) && partyRootTab === "friends";
+  partyFriendsView.hidden = !showFriends;
+  partyFriendsList.hidden = !showFriends || inFriendChat;
+  partyFriendChat.hidden = !showFriends || !inFriendChat;
+  if (showFriends) {
+    if (inFriendChat) renderFriendChatView(friends, activeFriend);
+    else renderFriendsList(friends);
+  }
+
+  if (showFriends) {
+    partyTabs.hidden = true;
+    partyBody.hidden = true;
+    partyChatBox.hidden = true;
+    renderPartyChat(false);
+    syncPartyChatVisible();
+    return;
+  }
+
   renderPartyTabs();
   const chatTab = Boolean(party.active) && partyTab === "chat";
   partyBody.hidden = chatTab;
@@ -765,6 +1147,14 @@ const renderPartyModal = () => {
 };
 
 const onPartyModalClosed = () => {
+  send("partyModalOpen", 0);
+  if (selectedFriendId) {
+    selectedFriendId = "";
+    send("friendCloseChat", 0);
+  }
+  friendsListSignature = "";
+  friendChatSignature = "";
+  friendChatLastId = "";
   if (partyChatSentVisible) {
     partyChatSentVisible = false;
     send("partyChatVisible", 0);
@@ -785,9 +1175,6 @@ const applyPartyControls = previous => {
   if ((Number(party.panelToken) || 0) !== (Number(before.panelToken) || 0) && activeModal !== "party" && !state.isInPip) {
     openPlayerModal("party");
   }
-  if ((Number(party.switchPromptToken) || 0) !== (Number(before.switchPromptToken) || 0) && !state.isInPip) {
-    askPartySwitch(party);
-  }
   if (!party.active && before.active) closePartyConfirm();
 };
 
@@ -799,6 +1186,74 @@ partyTabParty.addEventListener("click", event => {
 partyTabChat.addEventListener("click", event => {
   event.stopPropagation();
   setPartyTab("chat");
+});
+
+partyRootTabFriends.addEventListener("click", event => {
+  event.stopPropagation();
+  partyRootTab = "friends";
+  selectedFriendId = "";
+  if (activeModal === "party") renderPartyModal();
+});
+
+partyRootTabParty.addEventListener("click", event => {
+  event.stopPropagation();
+  partyRootTab = "party";
+  if (selectedFriendId) {
+    selectedFriendId = "";
+    send("friendCloseChat", 0);
+  }
+  if (partyUnreadCount() > 0) partyTab = "chat";
+  if (activeModal === "party") renderPartyModal();
+});
+
+partyBackButton.addEventListener("click", event => {
+  event.stopPropagation();
+  closeFriendChat();
+});
+
+partyHeaderInviteButton.addEventListener("click", event => {
+  event.stopPropagation();
+  if (selectedFriendId) send(`friendInvite:${selectedFriendId}`, 0);
+});
+
+partyFriendOlderButton.addEventListener("click", event => {
+  event.stopPropagation();
+  if (selectedFriendId) send(`friendChatOlder:${selectedFriendId}`, 0);
+});
+
+const updateFriendChatComposer = () => {
+  partyFriendChatInput.style.height = "auto";
+  partyFriendChatInput.style.height = `${Math.min(partyFriendChatInput.scrollHeight, partyChatMaxInputHeight)}px`;
+  partyFriendChatSend.disabled = !partyFriendChatInput.value.trim();
+};
+
+const sendFriendChatMessage = () => {
+  const text = partyFriendChatInput.value.trim().slice(0, 1000);
+  if (!text || !selectedFriendId) return;
+  send(`friendChatSend:${selectedFriendId}:${partyEncodeText(text)}`, 0);
+  partyFriendChatInput.value = "";
+  updateFriendChatComposer();
+  partyFriendChatInput.focus({ preventScroll: true });
+};
+
+partyFriendChatInput.addEventListener("input", () => {
+  partyFriendChatSend.disabled = !partyFriendChatInput.value.trim();
+  if (friendChatComposerFrame) return;
+  friendChatComposerFrame = window.requestAnimationFrame(() => {
+    friendChatComposerFrame = 0;
+    updateFriendChatComposer();
+  });
+});
+
+partyFriendChatInput.addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  sendFriendChatMessage();
+});
+
+partyFriendChatSend.addEventListener("click", event => {
+  event.stopPropagation();
+  sendFriendChatMessage();
 });
 
 partyChatInput.addEventListener("input", () => {
@@ -847,11 +1302,16 @@ if (window.ResizeObserver) {
 partyButton.addEventListener("click", event => {
   event.stopPropagation();
   noteChromeActivity(true);
+  partyRootTab = currentFriends().available ? "friends" : "party";
+  selectedFriendId = "";
   openPlayerModal("party");
 });
 
 partyPill.addEventListener("click", event => {
   event.stopPropagation();
+  partyRootTab = "party";
+  selectedFriendId = "";
+  if (partyUnreadCount() > 0) partyTab = "chat";
   openPlayerModal("party");
 });
 

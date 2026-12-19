@@ -65,13 +65,10 @@ import com.nuvio.app.features.party.choosePartySource
 import com.nuvio.app.features.party.isSearchingPartySource
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.livetv.LiveTVContentType
 import com.nuvio.app.features.streams.SmartStreamSelector
 import com.nuvio.app.features.party.PartyStream
 import com.nuvio.app.features.party.isShareableStreamUrl
-import com.nuvio.app.core.ui.DialogButtonStyle
-import com.nuvio.app.features.party.ConfirmDialog
-import com.nuvio.app.features.party.PartyMove
-import com.nuvio.app.features.party.displayTitle
 import com.nuvio.app.features.party.PartySync
 import com.nuvio.app.features.party.message
 import com.nuvio.app.features.party.UnreadBadge
@@ -92,9 +89,6 @@ import nuvio.composeapp.generated.resources.party_caught_up
 import nuvio.composeapp.generated.resources.party_host_only_note
 import nuvio.composeapp.generated.resources.party_paused_for_you
 import nuvio.composeapp.generated.resources.party_reconnecting
-import nuvio.composeapp.generated.resources.party_switch_confirm
-import nuvio.composeapp.generated.resources.party_switch_message
-import nuvio.composeapp.generated.resources.party_switch_title
 import nuvio.composeapp.generated.resources.party_waiting
 import nuvio.composeapp.generated.resources.party_waiting_for
 import org.jetbrains.compose.resources.getString
@@ -283,6 +277,10 @@ private fun PlayerScreenRuntime.handlePartyMediaChange(media: PartyMedia) {
             return
         }
     }
+    if (PartySync.guestFollows(PartyRepository.state.value.party, media)) {
+        watchWithParty()
+        return
+    }
     showPartyChat = false
     showPartyPanel = true
     partyPanelToken += 1L
@@ -392,7 +390,6 @@ internal fun PlayerScreenRuntime.BindPartyEffects() {
 
     LaunchedEffect(key) {
         partyBehind = false
-        partySwitchPrompt = false
         val previous = partyPreviousKey
         partyPreviousKey = key
         val party = PartyRepository.state.value.party ?: return@LaunchedEffect
@@ -400,18 +397,15 @@ internal fun PlayerScreenRuntime.BindPartyEffects() {
             PartyRepository.publishMedia(currentPartyMedia(), positionMs = 0L)
             return@LaunchedEffect
         }
-        if (PartySync.moveFor(party, key) == PartyMove.None) return@LaunchedEffect
+        // Live TV cannot be looked up by the guests, so it never moves the party.
+        if (parentMetaType.equals(LiveTVContentType, ignoreCase = true)) return@LaunchedEffect
+        if (!PartySync.hostMovesParty(party, key)) return@LaunchedEffect
         // Wait until the title really plays: the group starts at this position.
         while (!initialLoadCompleted || !initialSeekApplied || playbackSnapshot.isLoading || playbackSnapshot.positionMs <= 0L) {
             delay(PARTY_TICK)
         }
         val current = PartyRepository.state.value.party ?: return@LaunchedEffect
-        when (PartySync.moveFor(current, key)) {
-            PartyMove.None -> Unit
-            PartyMove.Silent -> switchPartyMedia()
-            // Only once per player: whoever said no is not asked again on every episode.
-            PartyMove.Ask -> if (previous != null) Unit else if (isDesktop) partySwitchPromptToken += 1L else partySwitchPrompt = true
-        }
+        if (PartySync.hostMovesParty(current, key)) switchPartyMedia()
     }
 
     // The host changed the source in the middle of a title: guests who join later start with the new one.
@@ -678,20 +672,6 @@ internal fun BoxScope.RenderParty(runtime: PlayerScreenRuntime) {
             onCatchUp = { catchUpWithParty() },
             onDismiss = { showPartyPanel = false },
         )
-        val promptVisible = partySwitchPrompt && party != null && PartySync.moveFor(party, partyKey) == PartyMove.Ask
-        if (promptVisible) {
-            ConfirmDialog(
-                title = stringResource(Res.string.party_switch_title),
-                message = stringResource(Res.string.party_switch_message, currentPartyMedia().displayTitle()),
-                confirmLabel = stringResource(Res.string.party_switch_confirm),
-                confirmStyle = DialogButtonStyle.Primary,
-                onConfirm = {
-                    partySwitchPrompt = false
-                    switchPartyMedia()
-                },
-                onDismiss = { partySwitchPrompt = false },
-            )
-        }
     }
 }
 
