@@ -13,6 +13,12 @@ internal object WhatsNewNotes {
             added = listOf(
                 "Das Rechtsklick-Menü für Freunde gibt es jetzt auch im Player, dazu die Seite „Gemeinsam“.",
                 "Abstimmungen gehen jetzt auch im Player: Der Gastgeber wählt die Titel aus, alle am PC stimmen direkt dort ab.",
+                "Downloads sind schneller: Eine langsame Leitung bremst nicht mehr den ganzen Download.",
+                "Es laden jetzt bis zu zwei Downloads gleichzeitig.",
+            ),
+            fixed = listOf(
+                "Erlaubt eine Quelle nur wenige Verbindungen, bricht der Download nicht mehr ab.",
+                "Nach einer Pause geht ein Download dort weiter, wo er aufgehört hat.",
             ),
         ),
         PatchNotes(

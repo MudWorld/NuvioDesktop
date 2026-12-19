@@ -2,40 +2,44 @@ package com.nuvio.app.features.downloads
 
 import com.nuvio.app.core.storage.DesktopStorage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import java.awt.Desktop
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.time.Duration
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.createDirectories
 
-private val desktopDownloadHttpClient: HttpClient = HttpClient.newBuilder()
-    .connectTimeout(Duration.ofSeconds(60))
-    .followRedirects(HttpClient.Redirect.NORMAL)
-    .build()
-
 internal actual object DownloadsPlatformDownloader {
     private val downloadsDir: File
         get() = File(DesktopStorage.rootDir.resolve("downloads").also { it.createDirectories() }.toUri())
+
+    /** One transfer per file: a download that goes on waits until its paused predecessor has let go of the file. */
+    private val fileLocks = ConcurrentHashMap<String, Mutex>()
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun fileLock(name: String): Mutex = fileLocks.getOrPut(name) { Mutex() }
 
     actual fun restoreItem(item: DownloadItem): DownloadItem =
         if (item.status == DownloadStatus.Downloading) {
@@ -52,113 +56,168 @@ internal actual object DownloadsPlatformDownloader {
         onPaused: () -> Unit,
     ): DownloadsTaskHandle {
         val job = SupervisorJob()
-        val scope = CoroutineScope(job + Dispatchers.IO)
-
-        scope.launch {
-            val destination = File(downloadsDir, request.destinationFileName)
-            val tempFile = File(downloadsDir, "${request.destinationFileName}.part")
-            val hlsPartsDir = File(downloadsDir, "${request.destinationFileName}.hls_parts")
-            val mp4PartsDir = File(downloadsDir, "${request.destinationFileName}.mp4_parts")
-
-            try {
-                if (HlsPlaylistParser.isHlsUrl(request.sourceUrl)) {
-                    val finalSize = downloadHlsParallelDesktop(
-                        request = request,
-                        partsDir = hlsPartsDir,
-                        tempFile = tempFile,
-                        destination = destination,
-                        onProgress = onProgress,
-                    )
-                    onSuccess(destination.toURI().toString(), finalSize)
-                    return@launch
+        CoroutineScope(job + Dispatchers.IO).launch {
+            fileLock(request.destinationFileName).withLock {
+                try {
+                    val destination = transfer(request, onProgress)
+                    onSuccess(destination.toURI().toString(), destination.length())
+                } catch (cancelled: CancellationException) {
+                    // whoever cancels has already set the new status; a late onPaused would undo a quick "continue"
+                    throw cancelled
+                } catch (error: Throwable) {
+                    onFailure(error.message ?: "Download failed")
                 }
-                if (isMultiRangeCandidateFile(request.destinationFileName) && !tempFile.exists()) {
-                    val probe = probeByteRangeSupportDesktop(request)
-                    if (probe.supportsRanges && probe.totalBytes != null) {
-                        val blocks = computeDownloadWorkBlocks(probe.totalBytes)
-                        if (blocks.size > 1) {
-                            val multiSize = downloadMp4MultiRangeAdaptiveDesktop(
-                                request = request,
-                                totalBytes = probe.totalBytes,
-                                blocks = blocks,
-                                partsDir = mp4PartsDir,
-                                tempFile = tempFile,
-                                destination = destination,
-                                onProgress = onProgress,
-                            )
-                            if (multiSize != null) {
-                                onSuccess(destination.toURI().toString(), multiSize)
-                                return@launch
-                            }
-                            runCatching { mp4PartsDir.deleteRecursively() }
-                        }
-                    }
-                }
-                var resumeFromBytes = tempFile.takeIf { it.exists() }?.length()?.coerceAtLeast(0L) ?: 0L
-                var attemptedRangeRequest = resumeFromBytes > 0L
-                var response = sendDownloadRequest(request, if (attemptedRangeRequest) resumeFromBytes else null)
-
-                if (attemptedRangeRequest && response.statusCode() == 416) {
-                    tempFile.delete()
-                    resumeFromBytes = 0L
-                    attemptedRangeRequest = false
-                    response = sendDownloadRequest(request, null)
-                }
-
-                if (response.statusCode() !in 200..299) {
-                    error("Download failed with HTTP ${response.statusCode()}")
-                }
-
-                val isPartialResume = attemptedRangeRequest && response.statusCode() == 206 && resumeFromBytes > 0L
-                val appendToTemp = isPartialResume
-                val startingBytes = if (appendToTemp) resumeFromBytes else 0L
-                if (!appendToTemp && tempFile.exists()) {
-                    tempFile.delete()
-                }
-
-                val totalBytes = resolveTotalBytesFromHeaders(
-                    startingBytes = startingBytes,
-                    isPartialResume = isPartialResume,
-                    contentRangeHeader = response.headers().firstValue("Content-Range").orElse(null),
-                    contentLength = response.headers().firstValue("Content-Length").orElse(null)?.toLongOrNull(),
-                )
-                var downloadedBytes = startingBytes
-                onProgress(downloadedBytes, totalBytes)
-
-                response.body().use { input ->
-                    FileOutputStream(tempFile, appendToTemp).use { output ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        while (true) {
-                            ensureActive()
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            downloadedBytes += read.toLong()
-                            onProgress(downloadedBytes, totalBytes)
-                        }
-                        output.flush()
-                    }
-                }
-
-                if (destination.exists()) {
-                    destination.delete()
-                }
-                if (!tempFile.renameTo(destination)) {
-                    tempFile.copyTo(destination, overwrite = true)
-                    tempFile.delete()
-                }
-
-                val finalSize = destination.length()
-                onSuccess(destination.toURI().toString(), totalBytes ?: finalSize)
-            } catch (error: CancellationException) {
-                onPaused()
-                throw error
-            } catch (error: Throwable) {
-                onFailure(error.message ?: "Download failed")
             }
         }
-
         return DesktopDownloadsTaskHandle(job)
+    }
+
+    private suspend fun transfer(
+        request: DownloadPlatformRequest,
+        onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    ): File {
+        val name = request.destinationFileName
+        val destination = File(downloadsDir, name)
+        val tempFile = File(downloadsDir, "$name.part")
+
+        if (HlsPlaylistParser.isHlsUrl(request.sourceUrl)) {
+            DesktopHlsDownload(request, File(downloadsDir, "$name.hls_parts"), tempFile, onProgress).run()
+            moveIntoPlace(tempFile, destination)
+            return destination
+        }
+
+        if (isMultiRangeCandidateFile(name) && !tempFile.exists()) {
+            val segmentedFile = File(downloadsDir, "$name.mpart")
+            val stateFile = File(downloadsDir, "$name.mstate")
+            val probe = probeRanges(request, alreadyStarted = stateFile.exists())
+            if (probe != null) {
+                try {
+                    DesktopSegmentedDownload(
+                        url = request.sourceUrl,
+                        headers = request.sourceHeaders,
+                        totalBytes = probe.totalBytes,
+                        etag = probe.etag,
+                        partFile = segmentedFile,
+                        stateFile = stateFile,
+                        onProgress = onProgress,
+                    ).run()
+                    moveIntoPlace(segmentedFile, destination)
+                    return destination
+                } catch (_: DesktopRangesUnsupportedException) {
+                    // one piece then
+                }
+            }
+            segmentedFile.delete()
+            stateFile.delete()
+        }
+
+        downloadInOnePiece(request, tempFile, onProgress)
+        moveIntoPlace(tempFile, destination)
+        return destination
+    }
+
+    /** A server that is only busy gets a few more chances, with growing pauses. */
+    private suspend fun sendPatiently(request: HttpRequest): HttpResponse<InputStream> {
+        var round = 0
+        while (true) {
+            val response = sendDesktopDownload(request)
+            if (response.statusCode() !in desktopBusyCodes || ++round >= 5) return response
+            response.body().close()
+            delay(desktopRefusedPauseMs(round, response.retryAfterSeconds()))
+        }
+    }
+
+    private class RangeSupport(val totalBytes: Long, val etag: String?)
+
+    /** Asks for a single byte: the answer shows whether parts work and how large the file is. */
+    private suspend fun probeRanges(request: DownloadPlatformRequest, alreadyStarted: Boolean): RangeSupport? {
+        val response = try {
+            sendPatiently(
+                desktopDownloadRequest(request.sourceUrl, request.sourceHeaders, "bytes=0-0", timeoutSeconds = 10L),
+            )
+        } catch (error: IOException) {
+            if (alreadyStarted) throw error
+            return null
+        }
+        val closed = runCatching { response.body().close() }
+        val code = response.statusCode()
+        // keep what is already there when the server only has a bad moment
+        if (alreadyStarted && code !in 200..299) error("Download failed with HTTP $code")
+        val total = parseContentRangeTotalBytes(response.headers().firstValue("Content-Range").orElse(null))
+        return if (closed.isSuccess && code == 206 && total != null && total >= DOWNLOAD_MIN_MULTI_RANGE_BYTES) {
+            RangeSupport(total, response.headers().firstValue("ETag").orElse(null))
+        } else {
+            null
+        }
+    }
+
+    private suspend fun downloadInOnePiece(
+        request: DownloadPlatformRequest,
+        tempFile: File,
+        onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    ) = coroutineScope {
+        var resumeFrom = if (tempFile.exists()) tempFile.length() else 0L
+        suspend fun send() = sendPatiently(
+            desktopDownloadRequest(
+                url = request.sourceUrl,
+                headers = request.sourceHeaders,
+                range = if (resumeFrom > 0L) "bytes=$resumeFrom-" else null,
+                timeoutSeconds = 60L,
+            ),
+        )
+        var response = send()
+        if (resumeFrom > 0L && response.statusCode() == 416) {
+            response.body().close()
+            tempFile.delete()
+            resumeFrom = 0L
+            response = send()
+        }
+        if (response.statusCode() !in 200..299) {
+            response.body().close()
+            error("Download failed with HTTP ${response.statusCode()}")
+        }
+        val resumed = resumeFrom > 0L && response.statusCode() == 206
+        var downloaded = if (resumed) resumeFrom else 0L
+        val total = resolveTotalBytesFromHeaders(
+            startingBytes = downloaded,
+            isPartialResume = resumed,
+            contentRangeHeader = response.headers().firstValue("Content-Range").orElse(null),
+            contentLength = response.headers().firstValue("Content-Length").orElse(null)?.toLongOrNull(),
+        )
+        onProgress(downloaded, total)
+
+        val guard = DesktopStallGuard(timeoutMs = 30_000L)
+        val helper = launch { guard.run() }
+        val stream = response.body()
+        val lastByteAt = guard.watch(stream)
+        try {
+            FileOutputStream(tempFile, resumed).use { output ->
+                val buffer = ByteArray(256 * 1024)
+                var reportedAt = System.currentTimeMillis()
+                while (true) {
+                    ensureActive()
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    output.write(buffer, 0, read)
+                    downloaded += read
+                    val now = System.currentTimeMillis()
+                    lastByteAt.set(now)
+                    if (now - reportedAt >= 400L) {
+                        reportedAt = now
+                        onProgress(downloaded, total)
+                    }
+                }
+            }
+        } finally {
+            guard.release(stream)
+            helper.cancel()
+        }
+        if (total != null && downloaded < total) error("Verbindung zu früh beendet")
+        onProgress(downloaded, total)
+    }
+
+    private fun moveIntoPlace(from: File, to: File) {
+        Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
 
     actual fun removeFile(localFileUri: String?): Boolean {
@@ -168,13 +227,20 @@ internal actual object DownloadsPlatformDownloader {
     }
 
     actual fun removePartialFile(destinationFileName: String): Boolean {
-        val tempFile = File(downloadsDir, "$destinationFileName.part")
-        val hlsPartsDir = File(downloadsDir, "$destinationFileName.hls_parts")
-        val mp4PartsDir = File(downloadsDir, "$destinationFileName.mp4_parts")
-        val tempOk = if (tempFile.exists()) runCatching { tempFile.delete() }.getOrDefault(false) else true
-        val hlsOk = if (hlsPartsDir.exists()) runCatching { hlsPartsDir.deleteRecursively() }.getOrDefault(false) else true
-        val mp4Ok = if (mp4PartsDir.exists()) runCatching { mp4PartsDir.deleteRecursively() }.getOrDefault(false) else true
-        return tempOk && hlsOk && mp4Ok
+        val lock = fileLock(destinationFileName)
+        fun deleteAll(): Boolean = listOf(".part", ".mpart", ".mstate", ".mstate.new", ".hls_parts", ".mp4_parts")
+            .map { File(downloadsDir, destinationFileName + it) }
+            .all { !it.exists() || runCatching { it.deleteRecursively() }.getOrDefault(false) }
+        if (lock.tryLock()) {
+            return try {
+                deleteAll()
+            } finally {
+                lock.unlock()
+            }
+        }
+        // the cancelled transfer still has the files open, Windows would refuse to delete them now
+        cleanupScope.launch { lock.withLock { deleteAll() } }
+        return true
     }
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {
@@ -200,457 +266,184 @@ internal actual object DownloadsPlatformDownloader {
 
         return openDirectoryWithPlatformCommand(directory)
     }
+}
 
-    private fun sendDownloadRequest(
-        request: DownloadPlatformRequest,
-        rangeStart: Long?,
-    ): HttpResponse<java.io.InputStream> {
-        val builder = HttpRequest.newBuilder()
-            .uri(URI(request.sourceUrl))
-            .timeout(Duration.ofSeconds(60))
-            .GET()
-        request.sourceHeaders.forEach { (key, value) ->
-            if (key.isNotBlank() && value.isNotBlank()) {
-                builder.header(key, value)
-            }
-        }
-        if (rangeStart != null && rangeStart > 0L) {
-            builder.header("Range", "bytes=$rangeStart-")
-        }
-        return desktopDownloadHttpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
-    }
+/** Loads the pieces of an HLS stream over several connections and puts them together in [target]. */
+private class DesktopHlsDownload(
+    private val request: DownloadPlatformRequest,
+    private val partsDir: File,
+    private val target: File,
+    private val onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+) {
+    private val guard = DesktopStallGuard()
+    private val received = AtomicLong(0L)
+    private val keyMutex = Mutex()
+    private val keys = HashMap<String, ByteArray>()
 
-    private suspend fun downloadHlsParallelDesktop(
-        request: DownloadPlatformRequest,
-        partsDir: File,
-        tempFile: File,
-        destination: File,
-        onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
-    ): Long = coroutineScope {
+    suspend fun run() = coroutineScope {
+        val guardJob = launch { guard.run() }
         partsDir.mkdirs()
         var playlistUrl = request.sourceUrl
-        var playlistText = fetchTextDesktop(playlistUrl, request.sourceHeaders)
+        var playlistText = fetch(playlistUrl).decodeToString()
         if (HlsPlaylistParser.isMasterPlaylist(playlistText)) {
-            val variants = HlsPlaylistParser.parseMasterPlaylist(playlistText, playlistUrl)
-            val chosen = variants.firstOrNull() ?: error("Keine HLS-Variante in Master-Playlist gefunden")
-            playlistUrl = chosen.url
-            playlistText = fetchTextDesktop(playlistUrl, request.sourceHeaders)
+            playlistUrl = HlsPlaylistParser.parseMasterPlaylist(playlistText, playlistUrl).firstOrNull()?.url
+                ?: error("Keine HLS-Variante in Master-Playlist gefunden")
+            playlistText = fetch(playlistUrl).decodeToString()
         }
         val media = HlsPlaylistParser.parseMediaPlaylist(playlistText, playlistUrl)
-        val segments = media.segments
-        if (segments.isEmpty()) error("HLS-Playlist enthält keine Segmente")
+        if (media.segments.isEmpty()) error("HLS-Playlist enthält keine Segmente")
 
         val initFile = File(partsDir, "init.seg")
-        if (media.initSegmentUrl != null && (!initFile.exists() || initFile.length() == 0L)) {
-            val initBytes = fetchBytesWithRetryDesktop(
-                url = media.initSegmentUrl,
-                headers = request.sourceHeaders,
-                byteRange = media.initSegmentByteRange,
-            )
-            writeAtomicDesktop(initFile, initBytes)
+        if (media.initSegmentUrl != null && initFile.length() == 0L) {
+            writeAtomic(initFile, fetch(media.initSegmentUrl, media.initSegmentByteRange))
         }
+        loadSegments(media.segments, initBytes = if (media.initSegmentUrl != null) initFile.length() else 0L)
+        guardJob.cancel()
 
-        val keyMutex = Mutex()
-        val keyCache = HashMap<String, ByteArray>()
-        suspend fun loadKey(uri: String): ByteArray {
-            keyMutex.withLock {
-                keyCache[uri]?.let { return it }
-            }
-            val loaded = fetchBytesWithRetryDesktop(uri, request.sourceHeaders, null)
-            keyMutex.withLock {
-                keyCache[uri] = loaded
-            }
-            return loaded
-        }
-
-        val downloadedBytes = AtomicLong(if (initFile.exists()) initFile.length() else 0L)
-        val completedCount = AtomicInteger(0)
-        val totalSegments = segments.size
-        val missingSegments = ArrayList<HlsSegment>(totalSegments)
-
-        for (seg in segments) {
-            val segFile = File(partsDir, segmentFileName(seg.index))
-            if (segFile.exists() && segFile.length() > 0L) {
-                downloadedBytes.addAndGet(segFile.length())
-                completedCount.incrementAndGet()
-            } else {
-                missingSegments += seg
-            }
-        }
-
-        fun reportCurrentProgress() {
-            val done = completedCount.get()
-            val bytes = downloadedBytes.get()
-            val estimate = if (done > 0) ((bytes.toDouble() / done.toDouble()) * totalSegments.toDouble()).toLong() else null
-            onProgress(bytes, estimate)
-        }
-        reportCurrentProgress()
-
-        val semaphore = Semaphore(DOWNLOAD_HLS_CONCURRENCY)
-        missingSegments.map { seg ->
-            async(Dispatchers.IO) {
-                semaphore.withPermit {
-                    ensureActive()
-                    val segFile = File(partsDir, segmentFileName(seg.index))
-                    var data = fetchBytesWithRetryDesktop(seg.url, request.sourceHeaders, seg.byteRange)
-                    val key = seg.key
-                    if (key != null && key.method == "AES-128" && !key.uri.isNullOrBlank()) {
-                        val keyBytes = loadKey(key.uri)
-                        val iv = HlsPlaylistParser.deriveAesIv(key, seg.mediaSequence)
-                        data = Aes128Cbc.decrypt(data, keyBytes, iv)
-                    }
-                    ensureActive()
-                    writeAtomicDesktop(segFile, data)
-                    downloadedBytes.addAndGet(data.size.toLong())
-                    completedCount.incrementAndGet()
-                    reportCurrentProgress()
-                }
-            }
-        }.awaitAll()
-
-        ensureActive()
-        FileOutputStream(tempFile, false).use { out ->
-            if (media.initSegmentUrl != null && initFile.exists()) {
-                initFile.inputStream().use { it.copyTo(out) }
-            }
-            for (seg in segments) {
+        val parts = listOfNotNull(initFile.takeIf { media.initSegmentUrl != null }) + media.segments.map(::segmentFile)
+        FileChannel.open(
+            target.toPath(), StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+        ).use { out ->
+            for (part in parts) {
                 ensureActive()
-                val segFile = File(partsDir, segmentFileName(seg.index))
-                segFile.inputStream().use { it.copyTo(out) }
-            }
-            out.flush()
-        }
-
-        if (destination.exists()) {
-            destination.delete()
-        }
-        if (!tempFile.renameTo(destination)) {
-            tempFile.copyTo(destination, overwrite = true)
-            tempFile.delete()
-        }
-        runCatching { partsDir.deleteRecursively() }
-        destination.length()
-    }
-
-    private fun segmentFileName(index: Int): String =
-        "seg_${index.toString().padStart(6, '0')}.ts"
-
-    private fun writeAtomicDesktop(target: File, data: ByteArray) {
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        FileOutputStream(tmp, false).use { it.write(data) }
-        if (target.exists()) target.delete()
-        if (!tmp.renameTo(target)) {
-            tmp.copyTo(target, overwrite = true)
-            tmp.delete()
-        }
-    }
-
-    private suspend fun fetchTextDesktop(url: String, headers: Map<String, String>): String =
-        fetchBytesWithRetryDesktop(url, headers, null).decodeToString()
-
-    private suspend fun fetchBytesWithRetryDesktop(
-        url: String,
-        headers: Map<String, String>,
-        byteRange: HlsByteRange?,
-    ): ByteArray {
-        var lastError: Throwable? = null
-        for (attempt in 0 until 3) {
-            try {
-                return fetchBytesDesktop(url, headers, byteRange)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                lastError = error
-                if (attempt < 2) delay(400L * (attempt + 1))
+                FileChannel.open(part.toPath(), StandardOpenOption.READ).use { input ->
+                    var position = 0L
+                    val size = input.size()
+                    while (position < size) position += input.transferTo(position, size - position, out)
+                }
             }
         }
-        throw lastError ?: IllegalStateException("HLS-Download fehlgeschlagen")
+        partsDir.deleteRecursively()
+        Unit
     }
 
-    private fun fetchBytesDesktop(
-        url: String,
-        headers: Map<String, String>,
-        byteRange: HlsByteRange?,
-    ): ByteArray {
-        val builder = HttpRequest.newBuilder()
-            .uri(URI(url))
-            .timeout(Duration.ofSeconds(45))
-            .GET()
-        headers.forEach { (key, value) ->
-            if (key.isNotBlank() && value.isNotBlank()) {
-                builder.header(key, value)
-            }
-        }
-        if (byteRange != null) {
-            val start = byteRange.offset ?: 0L
-            val end = start + byteRange.length - 1L
-            builder.header("Range", "bytes=$start-$end")
-        }
-        val response = desktopDownloadHttpClient.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
-        if (response.statusCode() !in 200..299) {
-            error("HTTP ${response.statusCode()} beim Laden von HLS-Segment")
-        }
-        return response.body()
-    }
-}
+    private suspend fun loadSegments(segments: List<HlsSegment>, initBytes: Long) = coroutineScope {
+        val storedBytes = AtomicLong(initBytes)
+        val storedCount = AtomicInteger(0)
+        val lock = Any()
+        // guarded by lock
+        val missing = ArrayDeque<HlsSegment>()
+        var workers = 0
+        var refused = false
 
-private class DesktopRangeRejectedException(val statusCode: Int) : IllegalStateException("Range rejected ($statusCode)")
-
-private fun probeByteRangeSupportDesktop(request: DownloadPlatformRequest): ByteRangeProbeResult {
-    fun buildReq(method: String, rangeHeader: String?): HttpRequest {
-        val b = HttpRequest.newBuilder()
-            .uri(URI(request.sourceUrl))
-            .timeout(Duration.ofSeconds(8))
-            .method(method, HttpRequest.BodyPublishers.noBody())
-        request.sourceHeaders.forEach { (key, value) ->
-            if (key.isNotBlank() && value.isNotBlank() && !key.equals("Range", ignoreCase = true)) {
-                b.header(key, value)
-            }
-        }
-        if (!rangeHeader.isNullOrBlank()) b.header("Range", rangeHeader)
-        return b.build()
-    }
-
-    val headResp = runCatching {
-        desktopDownloadHttpClient.send(buildReq("HEAD", null), HttpResponse.BodyHandlers.discarding())
-    }.getOrNull()
-    if (headResp != null && headResp.statusCode() in 200..299) {
-        val evaluated = evaluateByteRangeProbe(
-            statusCode = headResp.statusCode(),
-            acceptRangesHeader = headResp.headers().firstValue("Accept-Ranges").orElse(null),
-            contentRangeHeader = headResp.headers().firstValue("Content-Range").orElse(null),
-            contentLength = headResp.headers().firstValue("Content-Length").orElse(null)?.toLongOrNull(),
-        )
-        if (evaluated.supportsRanges || headResp.headers().firstValue("Accept-Ranges").orElse(null)?.equals("none", ignoreCase = true) == true ||
-            (evaluated.totalBytes != null && evaluated.totalBytes < DOWNLOAD_MIN_MULTI_RANGE_BYTES)
-        ) {
-            return evaluated
-        }
-    }
-
-    val rangeResp = runCatching {
-        desktopDownloadHttpClient.send(buildReq("GET", "bytes=0-0"), HttpResponse.BodyHandlers.ofInputStream())
-    }.getOrNull() ?: return ByteRangeProbeResult(supportsRanges = false, totalBytes = null)
-
-    return try {
-        rangeResp.body().use {
-            evaluateByteRangeProbe(
-                statusCode = rangeResp.statusCode(),
-                acceptRangesHeader = rangeResp.headers().firstValue("Accept-Ranges").orElse(null),
-                contentRangeHeader = rangeResp.headers().firstValue("Content-Range").orElse(null),
-                contentLength = rangeResp.headers().firstValue("Content-Length").orElse(null)?.toLongOrNull(),
-            )
-        }
-    } catch (_: Throwable) {
-        ByteRangeProbeResult(supportsRanges = false, totalBytes = null)
-    }
-}
-
-private suspend fun downloadMp4MultiRangeAdaptiveDesktop(
-    request: DownloadPlatformRequest,
-    totalBytes: Long,
-    blocks: List<DownloadByteRange>,
-    partsDir: File,
-    tempFile: File,
-    destination: File,
-    onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
-): Long? {
-    var concurrency = DOWNLOAD_PARALLEL_RANGE_COUNT.coerceAtMost(blocks.size)
-    while (true) {
-        try {
-            return downloadMp4MultiRangeDesktop(
-                request = request,
-                totalBytes = totalBytes,
-                ranges = blocks,
-                concurrency = concurrency,
-                partsDir = partsDir,
-                tempFile = tempFile,
-                destination = destination,
-                onProgress = onProgress,
-            )
-        } catch (rejected: DesktopRangeRejectedException) {
-            val nextTier = if (rejected.statusCode != 200 && shouldDowngradeRangeConcurrency(rejected.statusCode)) {
-                nextConcurrencyTier(concurrency)
+        for (segment in segments) {
+            val size = segmentFile(segment).length()
+            if (size > 0L) {
+                storedBytes.addAndGet(size)
+                storedCount.incrementAndGet()
             } else {
-                null
+                missing += segment
             }
-            if (nextTier == null) return null
-            concurrency = nextTier.coerceAtMost(blocks.size)
-            delay(500L)
         }
-    }
-}
-
-private suspend fun downloadMp4MultiRangeDesktop(
-    request: DownloadPlatformRequest,
-    totalBytes: Long,
-    ranges: List<DownloadByteRange>,
-    concurrency: Int,
-    partsDir: File,
-    tempFile: File,
-    destination: File,
-    onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
-): Long? = coroutineScope {
-    val metaFile = File(partsDir, "meta.txt")
-    val previousTotal = runCatching { if (metaFile.exists()) metaFile.readText().trim().toLongOrNull() else null }.getOrNull()
-    if (previousTotal != null && previousTotal != totalBytes) {
-        runCatching { partsDir.deleteRecursively() }
-    }
-    partsDir.mkdirs()
-    metaFile.writeText("$totalBytes\n")
-
-    val chunkDownloaded = LongArray(ranges.size)
-    val pending = ArrayList<DownloadByteRange>(ranges.size)
-    for (range in ranges) {
-        val partFile = File(partsDir, "part_${range.index}.bin")
-        val existing = if (partFile.exists()) partFile.length().coerceAtLeast(0L) else 0L
-        if (existing == range.length) {
-            chunkDownloaded[range.index] = existing
-        } else if (existing > range.length) {
-            partFile.delete()
-            chunkDownloaded[range.index] = 0L
-            pending += range
-        } else {
-            chunkDownloaded[range.index] = existing
-            pending += range
+        fun report() {
+            val count = storedCount.get()
+            val bytes = storedBytes.get()
+            onProgress(bytes, if (count > 0) (bytes.toDouble() / count * segments.size).toLong() else null)
         }
-    }
+        report()
+        if (missing.isEmpty()) return@coroutineScope
 
-    val progressLock = Any()
-    var lastReportMs = 0L
-    fun report(force: Boolean) {
-        val sum: Long
-        synchronized(progressLock) {
-            sum = chunkDownloaded.sum().coerceAtMost(totalBytes)
-            val now = System.currentTimeMillis()
-            if (!force && sum < totalBytes && now - lastReportMs < 350L) return
-            lastReportMs = now
-        }
-        onProgress(sum, totalBytes)
-    }
-    report(force = true)
-
-    val nextIndex = AtomicInteger(0)
-    val workers = concurrency.coerceAtMost(pending.size)
-    if (workers > 0) {
-        (0 until workers).map {
-            async(Dispatchers.IO) {
-                while (true) {
-                    ensureActive()
-                    val idx = nextIndex.getAndIncrement()
-                    if (idx >= pending.size) break
-                    val range = pending[idx]
-                    var lastError: Throwable? = null
-                    var succeeded = false
-                    for (attempt in 0 until 3) {
-                        ensureActive()
-                        try {
-                            val partFile = File(partsDir, "part_${range.index}.bin")
-                            val existing = if (partFile.exists()) partFile.length().coerceAtLeast(0L) else 0L
-                            if (existing >= range.length) {
-                                succeeded = true
-                                break
-                            }
-                            val start = range.start + existing
-                            val builder = HttpRequest.newBuilder()
-                                .uri(URI(request.sourceUrl))
-                                .timeout(Duration.ofSeconds(30))
-                                .GET()
-                            request.sourceHeaders.forEach { (key, value) ->
-                                if (key.isNotBlank() && value.isNotBlank() && !key.equals("Range", ignoreCase = true)) {
-                                    builder.header(key, value)
-                                }
-                            }
-                            builder.header("Range", "bytes=$start-${range.endInclusive}")
-                            val response = desktopDownloadHttpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
-                            val code = response.statusCode()
-                            if (code != 206) {
-                                response.body().close()
-                                if (code == 200 || shouldDowngradeRangeConcurrency(code)) {
-                                    throw DesktopRangeRejectedException(code)
-                                }
-                                error("HTTP $code beim Teilstück-Download")
-                            }
-                            var written = existing
-                            val lastByteAtMs = AtomicLong(System.currentTimeMillis())
-                            val rawStream = response.body()
-                            coroutineScope {
-                                val watchdog = launch(Dispatchers.IO) {
-                                    while (true) {
-                                        delay(1_000L)
-                                        if (System.currentTimeMillis() - lastByteAtMs.get() >= DOWNLOAD_STALL_TIMEOUT_MS) {
-                                            runCatching { rawStream.close() }
-                                            break
-                                        }
-                                    }
-                                }
-                                try {
-                                    rawStream.use { input ->
-                                        FileOutputStream(partFile, existing > 0L).use { output ->
-                                            val buffer = ByteArray(128 * 1024)
-                                            while (written < range.length) {
-                                                ensureActive()
-                                                val maxRead = minOf(buffer.size.toLong(), range.length - written).toInt()
-                                                val read = input.read(buffer, 0, maxRead)
-                                                if (read <= 0) break
-                                                lastByteAtMs.set(System.currentTimeMillis())
-                                                output.write(buffer, 0, read)
-                                                written += read.toLong()
-                                                synchronized(progressLock) { chunkDownloaded[range.index] = written }
-                                                report(force = false)
-                                            }
-                                            output.flush()
-                                        }
-                                    }
-                                } finally {
-                                    watchdog.cancel()
-                                }
-                            }
-                            if (written < range.length) {
-                                error("Unvollständiges Teilstück ${range.index} ($written/${range.length})")
-                            }
-                            succeeded = true
-                            break
-                        } catch (rejected: DesktopRangeRejectedException) {
-                            throw rejected
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (err: Throwable) {
-                            lastError = err
-                            if (attempt < 2) delay(400L * (attempt + 1))
-                        }
+        val finished = CompletableDeferred<Unit>()
+        suspend fun work() {
+            var rounds = 0
+            while (true) {
+                val segment = synchronized(lock) { missing.removeFirstOrNull().also { if (it == null) workers-- } } ?: return
+                try {
+                    writeAtomic(segmentFile(segment), decrypt(segment, fetch(segment.url, segment.byteRange)))
+                } catch (error: IOException) {
+                    // the hoster may not like this many connections: the others take over, only the last one gives up
+                    val othersLoad = synchronized(lock) {
+                        refused = true
+                        (workers > 1).also { if (it) { missing.addFirst(segment); workers-- } }
                     }
-                    if (!succeeded) throw (lastError ?: IllegalStateException("Teilstück-Download fehlgeschlagen"))
+                    if (othersLoad) return
+                    if (error !is DesktopRefusedException || ++rounds >= error.maxRounds) throw error
+                    synchronized(lock) { missing.addFirst(segment) }
+                    delay(desktopRefusedPauseMs(rounds, error.retryAfterSeconds))
+                    continue
                 }
-            }
-        }.awaitAll()
-    }
-
-    ensureActive()
-    report(force = true)
-
-    FileOutputStream(tempFile, false).use { out ->
-        val buf = ByteArray(512 * 1024)
-        for (range in ranges) {
-            ensureActive()
-            val partFile = File(partsDir, "part_${range.index}.bin")
-            partFile.inputStream().use { input ->
-                while (true) {
-                    val r = input.read(buf)
-                    if (r <= 0) break
-                    out.write(buf, 0, r)
-                }
+                rounds = 0
+                storedBytes.addAndGet(segmentFile(segment).length())
+                if (storedCount.incrementAndGet() == segments.size) finished.complete(Unit)
             }
         }
-        out.flush()
+
+        val helpers = launch {
+            launch {
+                while (true) {
+                    delay(400L)
+                    report()
+                }
+            }
+            growDesktopConnections(
+                start = DOWNLOAD_HLS_CONCURRENCY,
+                max = DESKTOP_MAX_CONNECTIONS,
+                receivedBytes = received,
+                mayGrow = { synchronized(lock) { !refused && missing.isNotEmpty() } },
+                launchWorker = {
+                    synchronized(lock) { workers++ }
+                    this@coroutineScope.launch(Dispatchers.IO) { work() }
+                },
+            )
+        }
+        finished.await()
+        helpers.cancel()
+        report()
     }
-    if (destination.exists()) destination.delete()
-    if (!tempFile.renameTo(destination)) {
-        tempFile.copyTo(destination, overwrite = true)
-        tempFile.delete()
+
+    private suspend fun decrypt(segment: HlsSegment, data: ByteArray): ByteArray {
+        val key = segment.key
+        if (key == null || key.method != "AES-128" || key.uri.isNullOrBlank()) return data
+        val keyBytes = keyMutex.withLock { keys[key.uri] ?: fetch(key.uri).also { keys[key.uri] = it } }
+        return Aes128Cbc.decrypt(data, keyBytes, HlsPlaylistParser.deriveAesIv(key, segment.mediaSequence))
     }
-    runCatching { partsDir.deleteRecursively() }
-    destination.length()
+
+    private suspend fun fetch(url: String, byteRange: HlsByteRange? = null): ByteArray {
+        val range = byteRange?.let { "bytes=${it.offset ?: 0L}-${(it.offset ?: 0L) + it.length - 1L}" }
+        var attempt = 0
+        while (true) {
+            try {
+                return fetchOnce(url, range)
+            } catch (error: IOException) {
+                if (++attempt >= 3) throw error
+                delay(400L * attempt)
+            }
+        }
+    }
+
+    private suspend fun fetchOnce(url: String, range: String?): ByteArray = coroutineScope {
+        val response = sendDesktopDownload(desktopDownloadRequest(url, request.sourceHeaders, range))
+        val stream = response.body()
+        val lastByteAt = guard.watch(stream)
+        try {
+            val code = response.statusCode()
+            if (code in desktopBusyCodes) throw DesktopRefusedException(code, response.retryAfterSeconds())
+            if (code !in 200..299) throw IOException("HTTP $code beim Laden von HLS-Segment")
+            val length = response.headers().firstValueAsLong("Content-Length").orElse(0L)
+            val bytes = ByteArrayOutputStream(length.coerceIn(0L, 32L * 1024L * 1024L).toInt())
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                ensureActive()
+                val read = stream.read(buffer)
+                if (read < 0) break
+                bytes.write(buffer, 0, read)
+                received.addAndGet(read.toLong())
+                lastByteAt.set(System.currentTimeMillis())
+            }
+            bytes.toByteArray()
+        } finally {
+            guard.release(stream)
+        }
+    }
+
+    private fun segmentFile(segment: HlsSegment) =
+        File(partsDir, "seg_${segment.index.toString().padStart(6, '0')}.ts")
+
+    private fun writeAtomic(file: File, data: ByteArray) {
+        val fresh = File(file.path + ".tmp")
+        fresh.writeBytes(data)
+        Files.move(fresh.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
 }
 
 private fun openDirectoryWithPlatformCommand(directory: File): Boolean {
