@@ -31,10 +31,10 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
       IOS_CONFIGURATION: ${{ inputs.configuration }}
-      KOTLIN_DAEMON_JVMARGS: -Xmx3072M
-      # The framework link runs inside the Gradle JVM and needs about 10 GB (swap is fine).
-      NUVIO_GRADLE_JVMARGS: -Xmx10240M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1024M
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx10240M
+      KOTLIN_DAEMON_JVMARGS: -Xmx4096M
+      # The framework link runs inside the Gradle JVM and needs up to ~14 GB (swap is fine on xcode-27).
+      NUVIO_GRADLE_JVMARGS: -Xmx14336M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1536M
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx14336M
       # The WatchParty server answers the app's own Nuvio sync. The anon key is public: every
       # app request carries it, and it only allows signing in with an account.
       NUVIO_SUPABASE_URL: https://sync.mudworld.space
