@@ -206,7 +206,8 @@ fun DownloadsScreen(
                     TextButton(onClick = { selection = if (selection.size == allKeys.size) emptySet() else allKeys }) {
                         Text(if (selection.size == allKeys.size && allKeys.isNotEmpty()) "Keine auswählen" else "Alle auswählen")
                     }
-                    Spacer(Modifier.weight(1f))
+                    // not at the right edge: the friends button floats there and would cover it
+                    Spacer(Modifier.width(12.dp))
                     Button(
                         onClick = { confirmDelete = true },
                         enabled = selection.isNotEmpty(),
@@ -289,7 +290,7 @@ private fun LazyListScope.downloadsOverview(
                     color = MaterialTheme.colorScheme.onSurface)
                 Text(
                     "Halte eine Folge gedrückt und tippe auf „Herunterladen“, bei Filmen auf das Download-Symbol neben " +
-                        "„Abspielen“. Die App sucht automatisch den besten MP4-Link und lädt ihn auf dein iPad – dann " +
+                        "„Abspielen“. Die App sucht automatisch den besten MP4-Link und lädt ihn auf dein Gerät – dann " +
                         "kannst du auch ohne Internet schauen.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
