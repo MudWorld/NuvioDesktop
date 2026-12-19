@@ -47,8 +47,8 @@ import platform.posix.fwrite
 import platform.posix.memcpy
 import platform.posix.rewind
 
-private const val IOS_HLS_CONCURRENCY = 6
-private const val IOS_HLS_TIMEOUT_SECONDS = 45.0
+private const val IOS_HLS_CONCURRENCY = DOWNLOAD_HLS_CONCURRENCY
+private const val IOS_HLS_TIMEOUT_SECONDS = 12.0
 private const val IOS_HLS_PROGRESS_MIN_INTERVAL_SEC = 0.45
 
 @OptIn(ExperimentalForeignApi::class)
@@ -412,7 +412,6 @@ private fun writeAtomicIos(targetPath: String, bytes: ByteArray) {
     val file = fopen(tmpPath, "wb") ?: error("Zwischendatei konnte nicht erstellt werden")
     try {
         writeBytesToOpenFile(file, bytes)
-        fflush(file)
     } finally {
         fclose(file)
     }
