@@ -13,7 +13,7 @@ private final class ActiveBgEntry {
     let meta: BgTaskMeta
     let task: URLSessionDownloadTask
     let callback: IosBackgroundTransferCallback
-    let createdAt: Date = Date()
+    var createdAt: Date = Date()
     var lastProgressAt: Date = Date()
     var hasReceivedBytes: Bool = false
     var lastNotifiedAt: Date = .distantPast
@@ -138,6 +138,7 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
         if !inBackground {
             let now = Date()
             for entry in entriesByTaskId.values {
+                entry.createdAt = now
                 entry.lastProgressAt = now
             }
         }
