@@ -132,13 +132,17 @@ internal fun FriendsBar(
                     .width(FriendsBarExpandedWidth),
             )
         } else {
-            CollapsedFriends(state, partyActive = partyState.party != null)
+            CollapsedFriends(state, partyActive = partyState.party != null, onOpenMedia = onOpenMedia)
         }
     }
 }
 
 @Composable
-internal fun CollapsedFriends(state: FriendsUiState, partyActive: Boolean = false) {
+internal fun CollapsedFriends(
+    state: FriendsUiState,
+    partyActive: Boolean = false,
+    onOpenMedia: (FriendMedia) -> Unit = {},
+) {
     Column(
         modifier = Modifier.fillMaxSize().padding(top = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -176,16 +180,22 @@ internal fun CollapsedFriends(state: FriendsUiState, partyActive: Boolean = fals
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             items(state.friends, key = { it.userId }) { friend ->
-                Box(
-                    modifier = Modifier
-                        // Square, so that the dot and the number in the corners stay whole.
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable { FriendsPanelController.show(FriendsPage.Person(friend.userId), inBar = true) }
-                        .padding(4.dp),
+                FriendMenuArea(
+                    friend = friend,
+                    onOpenMedia = onOpenMedia,
+                    onShow = { FriendsPanelController.show(it, inBar = true) },
                 ) {
-                    FriendAvatar(friend, size = 40.dp)
-                    if (friend.unread > 0) {
-                        Box(modifier = Modifier.align(Alignment.TopEnd)) { UnreadBadge(count = friend.unread) }
+                    Box(
+                        modifier = Modifier
+                            // Square, so that the dot and the number in the corners stay whole.
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { FriendsPanelController.show(FriendsPage.Person(friend.userId), inBar = true) }
+                            .padding(4.dp),
+                    ) {
+                        FriendAvatar(friend, size = 40.dp)
+                        if (friend.unread > 0) {
+                            Box(modifier = Modifier.align(Alignment.TopEnd)) { UnreadBadge(count = friend.unread) }
+                        }
                     }
                 }
             }

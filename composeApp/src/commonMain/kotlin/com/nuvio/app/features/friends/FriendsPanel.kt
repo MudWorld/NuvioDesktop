@@ -246,6 +246,7 @@ private fun FriendsRootShell(
             FriendsListPage(
                 state = state,
                 adding = adding,
+                onOpenMedia = onOpenMedia,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         }
@@ -630,6 +631,7 @@ private fun FriendsPartyStartContent(
 private fun FriendsListPage(
     state: FriendsUiState,
     adding: Boolean,
+    onOpenMedia: (FriendMedia) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.nuvio
@@ -670,10 +672,16 @@ private fun FriendsListPage(
             }
             items(group, key = { it.userId }) { friend ->
                 val activity = friend.activity
-                if (pictures && activity != null) {
-                    FriendMovieCard(friend, activity, now)
-                } else {
-                    FriendRow(friend, now, pictures)
+                FriendMenuArea(
+                    friend = friend,
+                    onOpenMedia = onOpenMedia,
+                    onShow = { FriendsPanelController.page.value = it },
+                ) {
+                    if (pictures && activity != null) {
+                        FriendMovieCard(friend, activity, now)
+                    } else {
+                        FriendRow(friend, now, pictures)
+                    }
                 }
             }
         }

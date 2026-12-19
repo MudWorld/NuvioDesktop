@@ -119,4 +119,10 @@
     <string name="friends_look_pictures">Mit Bildern</string>
     <string name="friends_look_minimal">Minimalistisch</string>
     <string name="friends_time_left_hours">noch %1$d:%2$s Std.</string>
+    <string name="friends_menu_invite">Zur Watch Party einladen</string>
+    <string name="friends_menu_start_party">Watch Party starten und einladen</string>
+    <string name="friends_menu_message">Nachricht schreiben</string>
+    <string name="friends_menu_together">Gemeinsames anzeigen</string>
+    <string name="friends_menu_unmute">Stummschaltung aufheben</string>
+    <string name="friends_menu_remove_message">%1$s wird aus deiner Freundesliste entfernt.</string>
 </resources>

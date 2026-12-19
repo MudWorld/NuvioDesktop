@@ -2,6 +2,7 @@ package com.nuvio.app.features.friends
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowRight
@@ -196,6 +197,17 @@ class FriendsPicturesTest {
             seed(PartyRepository, "_poll", null as PartyPoll?)
         }
         seed(FriendsSettings, "_state", FriendsPreferences())
+        // The small window is only 340 x 560: six titles, with the buttons of the host and the chat in turns.
+        val many = poll.copy(options = listOf("A", "B", "C", "D", "E").map { media.copy(metaId = it, title = "Titel $it") } + other)
+        FriendsPanelController.page.value = FriendsPage.Party
+        seed(PartyRepository, "_state", PartyUiState(party = waiting.copy(maxMembers = 8)))
+        seed(PartyRepository, "_poll", many)
+        picture("16-kleines-fenster", 340, 560) { Panel() }
+        picture("17-leiste-sechs-titel", 320, 900) { Panel() }
+        seed(PartyRepository, "_poll", null as PartyPoll?)
+        picture("18-rechtsklick", 320, 420) {
+            Column { FriendMenuItems(friend = state.friends.first(), onOpenMedia = {}, onShow = {}, onRemove = {}, onClose = {}) }
+        }
         seed(PartyRepository, "_state", PartyUiState())
     }
 

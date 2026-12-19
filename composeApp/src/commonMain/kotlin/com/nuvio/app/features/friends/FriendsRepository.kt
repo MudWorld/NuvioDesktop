@@ -11,6 +11,7 @@ import com.nuvio.app.core.sync.SyncClientIdentity
 import com.nuvio.app.features.downloads.DownloadsClock
 import com.nuvio.app.features.party.PartyMedia
 import com.nuvio.app.features.party.PartyRepository
+import com.nuvio.app.features.party.lobbyPartyMedia
 import com.nuvio.app.features.party.messageRes
 import com.nuvio.app.features.profiles.AvatarRepository
 import com.nuvio.app.features.profiles.ProfileRepository
@@ -352,6 +353,25 @@ object FriendsRepository {
         result.id?.let { ownQuestions += it }
         info(getString(Res.string.friends_notice_ask_sent, friend.name), friend.person)
         null
+    }
+
+    /** [askToJoin] from a menu that closes right away. */
+    fun watchAlong(friend: Friend) {
+        scope.launch { askToJoin(friend)?.let { error -> info(getString(error.messageRes), null) } }
+    }
+
+    /** Invites a friend; without a running watch party it opens a waiting room first. */
+    fun inviteToParty(friend: Friend) {
+        scope.launch {
+            if (PartyRepository.state.value.party == null) {
+                PartyRepository.create(playerMedia?.invoke() ?: lobbyPartyMedia())?.let { error ->
+                    info(getString(error.messageRes), null)
+                    return@launch
+                }
+                FriendsPanelController.selectRoot(FriendsPage.Party)
+            }
+            invite(friend)?.let { error -> info(getString(error.messageRes), null) }
+        }
     }
 
     /** Invites a friend into the watch party that is running. */

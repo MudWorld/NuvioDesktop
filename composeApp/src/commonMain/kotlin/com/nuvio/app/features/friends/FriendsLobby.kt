@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,8 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Settings
@@ -37,6 +40,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -52,10 +56,12 @@ import com.nuvio.app.features.library.toMetaPreview
 import com.nuvio.app.features.party.ActiveParty
 import com.nuvio.app.features.party.OpenSeat
 import com.nuvio.app.features.party.PartyAvatar
+import com.nuvio.app.features.party.PartyChat
 import com.nuvio.app.features.party.PartyChatContent
 import com.nuvio.app.features.party.PartyMedia
 import com.nuvio.app.features.party.PartyPoll
 import com.nuvio.app.features.party.PartyRepository
+import com.nuvio.app.features.party.PartyTabs
 import com.nuvio.app.features.party.formatPartyCode
 import com.nuvio.app.features.party.partyInviteLink
 import com.nuvio.app.features.party.presenceState
@@ -80,74 +86,102 @@ internal fun LobbyRoom(
         clipboard.setText(AnnotatedString(invite))
         NuvioToastController.show(copied)
     }
-    Column(
-        modifier = modifier.padding(horizontal = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+    val poll by PartyRepository.poll.collectAsStateWithLifecycle()
+    val unread by PartyChat.unread.collectAsStateWithLifecycle()
+    BoxWithConstraints(modifier = modifier.padding(horizontal = 12.dp)) {
+        val pollRows = ((poll?.options?.size ?: 0) + POSTERS_PER_ROW - 1) / POSTERS_PER_ROW
+        val posterHeight = posterHeight(maxWidth)
+        // In a low window poll and chat take turns, otherwise the chat and the buttons would be pushed out.
+        val takeTurns = poll != null && maxHeight < LOBBY_FIXED_HEIGHT + (posterHeight + 8.dp) * pollRows
+        val avatarCount = ((maxWidth - 164.dp) / 44.dp).toInt().coerceAtLeast(1)
+        var showChat by remember(poll?.id) { mutableStateOf(false) }
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(Res.string.wp_party_room_code),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.colors.textMuted,
+                    )
+                    Text(
+                        text = party.pin?.takeIf { it.isNotBlank() }?.toCharArray()?.joinToString(" ") ?: formatPartyCode(party.code),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tokens.colors.textPrimary,
+                        maxLines = 1,
+                    )
+                }
+                PanelIcon(Icons.Rounded.ContentCopy, stringResource(Res.string.party_copy_invite), copyInvite)
+                PanelIcon(Icons.Rounded.Settings, stringResource(Res.string.party_lobby_details), onDetails)
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                party.members.take(avatarCount).forEach { member ->
+                    PartyAvatar(
+                        member = member,
+                        size = 36.dp,
+                        presence = party.presenceState(member),
+                        ringColor = tokens.colors.surface,
+                    )
+                }
+                if (party.members.size < party.maxMembers) {
+                    Box(modifier = Modifier.clip(CircleShape).clickable(onClick = copyInvite)) { OpenSeat(size = 36.dp) }
+                }
+                Spacer(Modifier.weight(1f))
                 Text(
-                    text = stringResource(Res.string.wp_party_room_code),
+                    text = stringResource(Res.string.party_seats, party.members.size, party.maxMembers),
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.colors.textMuted,
-                )
-                Text(
-                    text = party.pin?.takeIf { it.isNotBlank() }?.toCharArray()?.joinToString(" ") ?: formatPartyCode(party.code),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = tokens.colors.textPrimary,
                     maxLines = 1,
                 )
             }
-            PanelIcon(Icons.Rounded.ContentCopy, stringResource(Res.string.party_copy_invite), copyInvite)
-            PanelIcon(Icons.Rounded.Settings, stringResource(Res.string.party_lobby_details), onDetails)
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            party.members.take(MAX_AVATARS).forEach { member ->
-                PartyAvatar(
-                    member = member,
-                    size = 36.dp,
-                    presence = party.presenceState(member),
-                    ringColor = tokens.colors.surface,
+            if (takeTurns) {
+                PartyTabs(chatSelected = showChat, unread = unread, onSelect = { showChat = it })
+            }
+            if (!takeTurns || !showChat) {
+                LobbyPoll(
+                    party = party,
+                    onOpenMedia = onOpenMedia,
+                    modifier = if (takeTurns) Modifier.weight(1f).padding(bottom = 12.dp) else Modifier,
+                    fill = takeTurns,
                 )
             }
-            if (party.members.size < party.maxMembers) {
-                Box(modifier = Modifier.clip(CircleShape).clickable(onClick = copyInvite)) { OpenSeat(size = 36.dp) }
+            if (!takeTurns || showChat) {
+                PartyChatContent(
+                    members = party.members,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
             }
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = stringResource(Res.string.party_seats, party.members.size, party.maxMembers),
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.colors.textMuted,
-                maxLines = 1,
-            )
         }
-        LobbyPoll(party = party, onOpenMedia = onOpenMedia)
-        PartyChatContent(
-            members = party.members,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        )
     }
 }
 
+private fun posterHeight(width: Dp): Dp = (width - 8.dp * (POSTERS_PER_ROW - 1)) / POSTERS_PER_ROW / POSTER_RATIO
+
 /** The running poll, or the button with which the host starts one. */
 @Composable
-internal fun LobbyPoll(party: ActiveParty, onOpenMedia: (FriendMedia) -> Unit, showHint: Boolean = true) {
+internal fun LobbyPoll(
+    party: ActiveParty,
+    onOpenMedia: (FriendMedia) -> Unit,
+    modifier: Modifier = Modifier,
+    showHint: Boolean = true,
+    /** Use the given height: the buttons stay at the bottom, the titles get the rest. */
+    fill: Boolean = false,
+) {
     val tokens = MaterialTheme.nuvio
     val poll by PartyRepository.poll.collectAsStateWithLifecycle()
     var picking by remember { mutableStateOf(false) }
     val current = poll
     if (current != null) {
-        PollCard(poll = current, party = party, onOpenMedia = onOpenMedia)
+        PollCard(poll = current, party = party, onOpenMedia = onOpenMedia, modifier = modifier, fill = fill)
     } else {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showHint) Text(
                 text = stringResource(if (party.isHost) Res.string.party_lobby_host_hint else Res.string.party_lobby_guest_hint),
                 style = MaterialTheme.typography.bodySmall,
@@ -175,9 +209,15 @@ internal fun LobbyPoll(party: ActiveParty, onOpenMedia: (FriendMedia) -> Unit, s
 }
 
 @Composable
-private fun PollCard(poll: PartyPoll, party: ActiveParty, onOpenMedia: (FriendMedia) -> Unit) {
+private fun PollCard(
+    poll: PartyPoll,
+    party: ActiveParty,
+    onOpenMedia: (FriendMedia) -> Unit,
+    modifier: Modifier,
+    fill: Boolean,
+) {
     val tokens = MaterialTheme.nuvio
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = stringResource(Res.string.party_poll_title),
@@ -192,23 +232,37 @@ private fun PollCard(poll: PartyPoll, party: ActiveParty, onOpenMedia: (FriendMe
                 color = tokens.colors.textMuted,
             )
         }
-        poll.options.chunked(POSTERS_PER_ROW).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { option ->
-                    val count = poll.count(option)
-                    PosterTile(
-                        title = option.title,
-                        poster = option.poster ?: option.background,
-                        detail = stringResource(
-                            if (count == 1) Res.string.party_poll_vote_one else Res.string.party_poll_votes,
-                            count,
-                        ),
-                        selected = poll.votes[party.memberId] == option.key,
-                        modifier = Modifier.weight(1f),
-                        onClick = { PartyRepository.vote(option.key) },
-                    )
+        val rows = poll.options.chunked(POSTERS_PER_ROW)
+        BoxWithConstraints(modifier = if (fill) Modifier.weight(1f) else Modifier) {
+            val full = posterHeight(maxWidth)
+            val height = if (fill) {
+                ((maxHeight - 8.dp * (rows.size - 1)) / rows.size).coerceAtMost(full).coerceAtLeast(MIN_POSTER_HEIGHT)
+            } else {
+                full
+            }
+            Column(
+                modifier = if (fill) Modifier.verticalScroll(rememberScrollState()) else Modifier,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rows.forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { option ->
+                            val count = poll.count(option)
+                            PosterTile(
+                                title = option.title,
+                                poster = option.poster ?: option.background,
+                                detail = stringResource(
+                                    if (count == 1) Res.string.party_poll_vote_one else Res.string.party_poll_votes,
+                                    count,
+                                ),
+                                selected = poll.votes[party.memberId] == option.key,
+                                modifier = Modifier.weight(1f).height(height),
+                                onClick = { PartyRepository.vote(option.key) },
+                            )
+                        }
+                        repeat(POSTERS_PER_ROW - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
-                repeat(POSTERS_PER_ROW - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
         if (party.isHost) {
@@ -245,7 +299,6 @@ private fun PosterTile(
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier = modifier
-            .aspectRatio(0.72f)
             .clip(shape)
             .background(tokens.colors.surfaceCard)
             .clickable(onClick = onClick)
@@ -339,6 +392,7 @@ internal fun PollPickerContent(
                     poster = media.poster ?: media.background,
                     detail = null,
                     selected = selected,
+                    modifier = Modifier.aspectRatio(POSTER_RATIO),
                     onClick = {
                         chosen = when {
                             selected -> chosen.filterNot { it.key == media.key }
@@ -381,4 +435,8 @@ internal fun FriendMedia.toPollMedia(): PartyMedia = PartyMedia(
 )
 
 private val POLL_TYPES = setOf("movie", "series", "anime")
-private const val MAX_AVATARS = 5
+private const val POSTER_RATIO = 0.72f
+private val MIN_POSTER_HEIGHT = 92.dp
+
+/** Code, people, poll heading, buttons and a chat that is still useful. */
+private val LOBBY_FIXED_HEIGHT = 376.dp

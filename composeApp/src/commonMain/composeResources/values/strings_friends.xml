@@ -119,4 +119,10 @@
     <string name="friends_look_pictures">With pictures</string>
     <string name="friends_look_minimal">Minimal</string>
     <string name="friends_time_left_hours">%1$d:%2$s h left</string>
+    <string name="friends_menu_invite">Invite to watch party</string>
+    <string name="friends_menu_start_party">Start a watch party and invite</string>
+    <string name="friends_menu_message">Write a message</string>
+    <string name="friends_menu_together">What you watch together</string>
+    <string name="friends_menu_unmute">Unmute</string>
+    <string name="friends_menu_remove_message">%1$s will be removed from your friends list.</string>
 </resources>
