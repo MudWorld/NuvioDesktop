@@ -4,6 +4,13 @@ internal data class HlsVariant(
     val url: String,
     val bandwidth: Long,
     val resolution: String? = null,
+    /** Set when the sound comes as a stream of its own; [url] then has no sound at all. */
+    val audioUrl: String? = null,
+)
+
+private data class HlsAudioRendition(
+    val url: String?,
+    val isDefault: Boolean,
 )
 
 internal data class HlsKey(
@@ -45,6 +52,8 @@ internal object HlsPlaylistParser {
         content.lineSequence().any { it.trimStart().startsWith("#EXT-X-STREAM-INF", ignoreCase = true) }
 
     fun parseMasterPlaylist(content: String, baseUrl: String): List<HlsVariant> {
+        val audioGroups = parseAudioGroups(content, baseUrl)
+        var pendingAudioUrl: String? = null
         val variants = mutableListOf<HlsVariant>()
         var pendingBandwidth: Long? = null
         var pendingResolution: String? = null
@@ -58,6 +67,8 @@ internal object HlsPlaylistParser {
                     ?: attrs["BANDWIDTH"]?.toLongOrNull()
                     ?: 0L
                 pendingResolution = attrs["RESOLUTION"]
+                val sounds = attrs["AUDIO"]?.let(audioGroups::get).orEmpty()
+                pendingAudioUrl = (sounds.firstOrNull { it.isDefault } ?: sounds.firstOrNull())?.url
                 continue
             }
             if (line.startsWith("#")) {
@@ -70,6 +81,7 @@ internal object HlsPlaylistParser {
                     url = resolveUrl(baseUrl, line),
                     bandwidth = pendingBandwidth,
                     resolution = pendingResolution,
+                    audioUrl = pendingAudioUrl,
                 )
                 pendingBandwidth = null
                 pendingResolution = null
@@ -77,6 +89,23 @@ internal object HlsPlaylistParser {
         }
         return variants.sortedByDescending { it.bandwidth }
     }
+
+    /** A rendition without its own address is already part of the picture stream. */
+    private fun parseAudioGroups(content: String, baseUrl: String): Map<String, List<HlsAudioRendition>> =
+        content.lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("#EXT-X-MEDIA:", ignoreCase = true) }
+            .map { parseAttributes(it.substringAfter(':')) }
+            .filter { it["TYPE"].equals("AUDIO", ignoreCase = true) }
+            .groupBy(
+                keySelector = { it["GROUP-ID"].orEmpty() },
+                valueTransform = { attrs ->
+                    HlsAudioRendition(
+                        url = attrs["URI"]?.takeIf { it.isNotBlank() }?.let { resolveUrl(baseUrl, it) },
+                        isDefault = attrs["DEFAULT"].equals("YES", ignoreCase = true),
+                    )
+                },
+            )
 
     fun parseMediaPlaylist(content: String, baseUrl: String): HlsMediaPlaylist {
         val segments = mutableListOf<HlsSegment>()

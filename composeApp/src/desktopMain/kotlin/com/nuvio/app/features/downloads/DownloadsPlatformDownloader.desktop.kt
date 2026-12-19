@@ -285,13 +285,22 @@ private class DesktopHlsDownload(
         partsDir.mkdirs()
         var playlistUrl = request.sourceUrl
         var playlistText = fetch(playlistUrl).decodeToString()
+        var audio: HlsMediaPlaylist? = null
         if (HlsPlaylistParser.isMasterPlaylist(playlistText)) {
-            playlistUrl = HlsPlaylistParser.parseMasterPlaylist(playlistText, playlistUrl).firstOrNull()?.url
+            val variant = HlsPlaylistParser.parseMasterPlaylist(playlistText, playlistUrl).firstOrNull()
                 ?: error("Keine HLS-Variante in Master-Playlist gefunden")
+            playlistUrl = variant.url
             playlistText = fetch(playlistUrl).decodeToString()
+            audio = variant.audioUrl?.let { HlsPlaylistParser.parseMediaPlaylist(fetch(it).decodeToString(), it) }
         }
         val media = HlsPlaylistParser.parseMediaPlaylist(playlistText, playlistUrl)
         if (media.segments.isEmpty()) error("HLS-Playlist enthält keine Segmente")
+        if (audio != null) {
+            loadWithSeparateAudio(media, audio)
+            guardJob.cancel()
+            partsDir.deleteRecursively()
+            return@coroutineScope
+        }
 
         val initFile = File(partsDir, "init.seg")
         if (media.initSegmentUrl != null && initFile.length() == 0L) {
@@ -315,6 +324,43 @@ private class DesktopHlsDownload(
         }
         partsDir.deleteRecursively()
         Unit
+    }
+
+    /** Picture and sound are two streams here; they end up in one file, see [Fmp4TrackMerger]. */
+    private suspend fun loadWithSeparateAudio(video: HlsMediaPlaylist, audio: HlsMediaPlaylist) = coroutineScope {
+        if (video.initSegmentUrl == null || audio.initSegmentUrl == null || audio.segments.isEmpty()) {
+            error("Ton und Bild kommen getrennt und lassen sich bei diesem Hoster nicht zusammenfügen")
+        }
+        val videoInit = File(partsDir, "init.seg")
+        val audioInit = File(partsDir, "init_audio.seg")
+        if (videoInit.length() == 0L) writeAtomic(videoInit, fetch(video.initSegmentUrl, video.initSegmentByteRange))
+        if (audioInit.length() == 0L) writeAtomic(audioInit, fetch(audio.initSegmentUrl, audio.initSegmentByteRange))
+
+        // by playing time, so that the player finds picture and sound of one moment close together
+        val segments = ArrayList<HlsSegment>(video.segments.size + audio.segments.size)
+        var videoTime = 0.0
+        var audioTime = 0.0
+        val videoLeft = ArrayDeque(video.segments)
+        val audioLeft = ArrayDeque(audio.segments)
+        while (videoLeft.isNotEmpty() || audioLeft.isNotEmpty()) {
+            if (audioLeft.isEmpty() || (videoLeft.isNotEmpty() && videoTime <= audioTime)) {
+                segments += videoLeft.removeFirst().also { videoTime += it.durationSec }
+            } else {
+                // numbers behind those of the picture, so that the file names stay different
+                segments += audioLeft.removeFirst().let { it.copy(index = video.segments.size + it.index) }
+                    .also { audioTime += it.durationSec }
+            }
+        }
+        loadSegments(segments, initBytes = videoInit.length() + audioInit.length())
+
+        val merger = Fmp4TrackMerger(videoInit.readBytes(), audioInit.readBytes())
+        target.outputStream().buffered(1024 * 1024).use { out ->
+            out.write(merger.header)
+            for (segment in segments) {
+                ensureActive()
+                out.write(merger.fragment(segmentFile(segment).readBytes(), isAudio = segment.index >= video.segments.size))
+            }
+        }
     }
 
     private suspend fun loadSegments(segments: List<HlsSegment>, initBytes: Long) = coroutineScope {

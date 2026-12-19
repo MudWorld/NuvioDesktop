@@ -19,6 +19,7 @@ internal object WhatsNewNotes {
             fixed = listOf(
                 "Erlaubt eine Quelle nur wenige Verbindungen, bricht der Download nicht mehr ab.",
                 "Nach einer Pause geht ein Download dort weiter, wo er aufgehört hat.",
+                "Downloads von VOE haben jetzt auch Ton. Bisher wurde dort nur das Bild geladen.",
             ),
         ),
         PatchNotes(
