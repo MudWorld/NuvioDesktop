@@ -12,6 +12,7 @@ final class OrientationLockAppDelegate: NSObject, UIApplicationDelegate, UNUserN
     ) -> Bool {
         OrientationLockCoordinator.shared.start()
         DownloadsLiveActivityManager.shared.start()
+        BackgroundDownloadManager.shared.install()
         DownloadsPlatformDownloader_iosKt.installDownloadsLifecycleObservers()
         UNUserNotificationCenter.current().delegate = self
         return true
@@ -29,6 +30,10 @@ final class OrientationLockAppDelegate: NSObject, UIApplicationDelegate, UNUserN
         handleEventsForBackgroundURLSession identifier: String,
         completionHandler: @escaping () -> Void
     ) {
+        if BackgroundDownloadManager.shared.canHandleBackgroundSession(identifier: identifier) {
+            BackgroundDownloadManager.shared.handleBackgroundEvents(completionHandler: completionHandler)
+            return
+        }
         DownloadsPlatformDownloader_iosKt.handleDownloadsBackgroundEvents(
             identifier: identifier,
             completionHandler: completionHandler
