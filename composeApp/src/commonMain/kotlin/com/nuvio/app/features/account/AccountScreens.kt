@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -304,16 +305,20 @@ fun AccountSettingsPanel() {
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     TextButton(onClick = { scope.launch { AccountService.syncNow() } }) {
-                        Text(stringResource(Res.string.account_sync_now))
+                        Text(stringResource(Res.string.account_sync_now), maxLines = 1)
                     }
                     TextButton(onClick = { showPassword = true }) {
-                        Text(stringResource(Res.string.account_change_password))
+                        Text(stringResource(Res.string.account_change_password), maxLines = 1)
                     }
                     if (AccountService.canImportFromDesktop) {
                         TextButton(onClick = { showImport = true }) {
-                            Text(stringResource(Res.string.account_import_pc))
+                            Text(stringResource(Res.string.account_import_pc), maxLines = 1)
                         }
                     }
                     if (current.isAdmin) {
@@ -324,7 +329,7 @@ fun AccountSettingsPanel() {
                                     .onFailure { NuvioToastController.show(getString(errorMessage(it))) }
                             }
                         }) {
-                            Text(stringResource(Res.string.account_create_invite))
+                            Text(stringResource(Res.string.account_create_invite), maxLines = 1)
                         }
                     }
                 }
