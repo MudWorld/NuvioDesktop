@@ -299,36 +299,47 @@ internal fun FriendsIosPanelHost(
     } else {
         PlatformBackHandler(enabled = true, onBack = close)
         ResizeForKeyboard()
-        Box(modifier = modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = close,
-                    ),
+        FriendsIosDrawer(onOpenMedia = openMedia, onClose = close, modifier = modifier)
+    }
+}
+
+/** Narrow drawer on the right edge of the iPad, the rest of the app stays visible behind it. */
+@Composable
+internal fun FriendsIosDrawer(
+    onOpenMedia: (FriendMedia) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClose,
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                // The limit comes first: a width set by fillMaxWidth cannot be shrunk afterwards.
+                .widthIn(max = FriendsIosDrawerWidth)
+                .fillMaxWidth()
+                .background(MaterialTheme.nuvio.colors.surface)
+                .pointerInput(Unit) { detectTapGestures { } }
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End))
+                .imePadding(),
+        ) {
+            FriendsPanel(
+                onOpenMedia = onOpenMedia,
+                onClose = onClose,
+                closeIcon = Icons.Rounded.KeyboardDoubleArrowRight,
+                barAllowed = true,
+                modifier = Modifier.fillMaxSize(),
             )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .fillMaxWidth(0.85f)
-                    .widthIn(max = FriendsIosDrawerWidth)
-                    .background(MaterialTheme.nuvio.colors.surface)
-                    .pointerInput(Unit) { detectTapGestures { } }
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End))
-                    .imePadding(),
-            ) {
-                FriendsPanel(
-                    onOpenMedia = openMedia,
-                    onClose = close,
-                    closeIcon = Icons.Rounded.KeyboardDoubleArrowRight,
-                    barAllowed = true,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
         }
     }
 }

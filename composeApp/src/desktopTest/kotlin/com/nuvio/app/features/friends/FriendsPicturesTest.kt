@@ -10,6 +10,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
 import com.nuvio.app.core.ui.NuvioTheme
 import com.nuvio.app.core.ui.nuvio
@@ -17,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import java.util.Locale
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** Draws the friends list into pictures (build/pictures), to look at it without starting the app. */
@@ -80,6 +84,27 @@ class FriendsPicturesTest {
     private fun Panel() = FriendsPanel({}, {}, Icons.Rounded.KeyboardDoubleArrowRight, Modifier.fillMaxSize())
 
     @Test
+    fun ipadDrawerStaysNarrow() {
+        seed("_state", state)
+        FriendsPanelController.page.value = FriendsPage.List
+        for ((width, height) in listOf(1180 to 820, 820 to 1180, 1366 to 1024, 600 to 800)) {
+            val scene = ImageComposeScene(width, height, Density(1f)) {
+                NuvioTheme { Box(Modifier.fillMaxSize().background(Color.White)) { FriendsIosDrawer({}, {}) } }
+            }
+            try {
+                scene.render(0L)
+                val bitmap = scene.render(100_000_000L).toComposeImageBitmap().toPixelMap()
+                // The last row is free of text: the dimmed app on the left, the drawer on the right.
+                val drawer = bitmap[width - 1, height - 1]
+                val drawerWidth = (0 until width).count { bitmap[it, height - 1] == drawer }
+                assertEquals(360, drawerWidth, "$width x $height")
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test
     fun drawAll() {
         Locale.setDefault(Locale.GERMANY)
         seed("_state", state)
@@ -87,6 +112,8 @@ class FriendsPicturesTest {
         picture("1-leiste-zu", 64, 640) { CollapsedFriends(state) }
         FriendsPanelController.page.value = FriendsPage.List
         picture("2-liste", 320, 820) { Panel() }
+        picture("9-ipad-quer", 1180, 820) { FriendsIosDrawer({}, {}) }
+        picture("10-ipad-hoch", 820, 1180) { FriendsIosDrawer({}, {}) }
         FriendsPanelController.page.value = FriendsPage.Person("tom")
         picture("3-chat", 320, 820) { Panel() }
         FriendsPanelController.page.value = FriendsPage.Person("tom", together = true)
