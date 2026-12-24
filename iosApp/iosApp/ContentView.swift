@@ -195,9 +195,85 @@ final class RootComposeViewController: UIViewController {
         configureBackGestures(isVisible: true)
     }
 
+    override var canBecomeFirstResponder: Bool {
+        disablesInteractiveContentPopGesture || PlayerKeyboardBridge.shared.isActive()
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard PlayerKeyboardBridge.shared.isActive(), !Self.isTextInputFirstResponder(in: view.window) else {
+            return super.keyCommands
+        }
+        let playerCommands = [
+            makePlayerKeyCommand(input: " ", action: #selector(handlePlayerSpaceKey), title: "Abspielen / Pause"),
+            makePlayerKeyCommand(input: UIKeyCommand.inputLeftArrow, action: #selector(handlePlayerLeftKey), title: "10 s zurück"),
+            makePlayerKeyCommand(input: UIKeyCommand.inputRightArrow, action: #selector(handlePlayerRightKey), title: "10 s vor"),
+            makePlayerKeyCommand(input: UIKeyCommand.inputUpArrow, action: #selector(handlePlayerUpKey), title: "Lauter"),
+            makePlayerKeyCommand(input: UIKeyCommand.inputDownArrow, action: #selector(handlePlayerDownKey), title: "Leiser"),
+        ]
+        return (super.keyCommands ?? []) + playerCommands
+    }
+
+    private func makePlayerKeyCommand(input: String, action: Selector, title: String) -> UIKeyCommand {
+        let command = UIKeyCommand(input: input, modifierFlags: [], action: action)
+        command.discoverabilityTitle = title
+        if #available(iOS 15.0, *) {
+            command.wantsPriorityOverSystemBehavior = true
+        }
+        return command
+    }
+
+    @objc private func handlePlayerSpaceKey() {
+        guard PlayerKeyboardBridge.shared.isActive(), !Self.isTextInputFirstResponder(in: view.window) else { return }
+        _ = PlayerKeyboardBridge.shared.handleSpace()
+    }
+
+    @objc private func handlePlayerLeftKey() {
+        guard PlayerKeyboardBridge.shared.isActive(), !Self.isTextInputFirstResponder(in: view.window) else { return }
+        _ = PlayerKeyboardBridge.shared.handleLeftArrow()
+    }
+
+    @objc private func handlePlayerRightKey() {
+        guard PlayerKeyboardBridge.shared.isActive(), !Self.isTextInputFirstResponder(in: view.window) else { return }
+        _ = PlayerKeyboardBridge.shared.handleRightArrow()
+    }
+
+    @objc private func handlePlayerUpKey() {
+        guard PlayerKeyboardBridge.shared.isActive(), !Self.isTextInputFirstResponder(in: view.window) else { return }
+        _ = PlayerKeyboardBridge.shared.handleUpArrow()
+    }
+
+    @objc private func handlePlayerDownKey() {
+        guard PlayerKeyboardBridge.shared.isActive(), !Self.isTextInputFirstResponder(in: view.window) else { return }
+        _ = PlayerKeyboardBridge.shared.handleDownArrow()
+    }
+
+    func focusForPlayerKeyboardIfNeeded() {
+        guard viewIfLoaded?.window != nil else { return }
+        guard disablesInteractiveContentPopGesture || PlayerKeyboardBridge.shared.isActive() else { return }
+        guard !Self.isTextInputFirstResponder(in: view.window) else { return }
+        becomeFirstResponder()
+    }
+
+    private static func findFirstResponder(in view: UIView) -> UIView? {
+        if view.isFirstResponder { return view }
+        for subview in view.subviews {
+            if let found = findFirstResponder(in: subview) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private static func isTextInputFirstResponder(in window: UIWindow?) -> Bool {
+        guard let window, let responder = findFirstResponder(in: window) else { return false }
+        if responder is UITextField || responder is UITextView { return true }
+        return responder is UITextInput
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         configureBackGestures(isVisible: true)
+        focusForPlayerKeyboardIfNeeded()
         if let tabBarController {
             onTabBarControllerAvailable?(tabBarController)
         }
@@ -212,6 +288,7 @@ final class RootComposeViewController: UIViewController {
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         setNeedsStatusBarAppearanceUpdate()
+        focusForPlayerKeyboardIfNeeded()
     }
 
     private func configureBackGestures(isVisible: Bool) {

@@ -285,6 +285,9 @@ final class MPVPlayerViewController: UIViewController {
     private var pendingSurfaceLayoutWorkItems: [DispatchWorkItem] = []
     private var pendingLoadRequest: PendingLoadRequest?
     private var pendingLoadRetryWorkItem: DispatchWorkItem?
+    private var pendingActiveRecoveryWorkItem: DispatchWorkItem?
+    private var isSceneInactive: Bool = false
+    private var enteredBackgroundWhileInactive: Bool = false
     private var mpv: OpaquePointer?
     private var cachedNowPlayingMetadata: CachedNowPlayingMetadata?
     private lazy var nowPlayingController = PlayerNowPlayingController(owner: self)
@@ -590,13 +593,69 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func setupNotifications() {
+        NotificationCenter.default.addObserver(self, selector: #selector(willResignActive),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(enterBackground),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(enterForeground),
                                                name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
+    @objc private func willResignActive() {
+        isSceneInactive = true
+        enteredBackgroundWhileInactive = false
+        pendingActiveRecoveryWorkItem?.cancel()
+        pendingActiveRecoveryWorkItem = nil
+    }
+
+    @objc private func didBecomeActive() {
+        let shouldRecover = isSceneInactive && !enteredBackgroundWhileInactive
+        isSceneInactive = false
+        enteredBackgroundWhileInactive = false
+        guard shouldRecover else { return }
+
+        pendingActiveRecoveryWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingActiveRecoveryWorkItem = nil
+            self.recoverVideoAfterResignActive()
+        }
+        pendingActiveRecoveryWorkItem = workItem
+        DispatchQueue.main.async(execute: workItem)
+    }
+
+    /// WatchParty: pulling down iPadOS Notification Center or Control Center fires willResignActive
+    /// -> didBecomeActive without entering background. iOS can invalidate the active VideoToolbox
+    /// session or stall the MoltenVK swapchain so audio keeps playing on a frozen frame.
+    /// Re-attaching the video track and refreshing the Metal drawable restores playback immediately.
+    private func recoverVideoAfterResignActive() {
+        guard mpv != nil,
+              !isSceneInactive,
+              UIApplication.shared.applicationState == .active,
+              airPlay?.isActive != true,
+              pictureInPictureController?.keepsPlaybackAlive != true else {
+            return
+        }
+        metalLayer.nuvioPiPConsumesVideo = false
+        lastAppliedDrawableSize = .zero
+        layoutMetalLayer()
+
+        guard !getFlag("idle-active") else { return }
+        let currentVid = getString("vid") ?? "auto"
+        guard !currentVid.isEmpty, currentVid != "no" else { return }
+        setStringProperty("vid", "no")
+        setStringProperty("vid", currentVid)
+        if durationMs > 0 {
+            command("seek", args: ["0", "relative+exact"], checkForErrors: false)
+        }
+    }
+
     @objc private func enterBackground() {
+        enteredBackgroundWhileInactive = true
+        pendingActiveRecoveryWorkItem?.cancel()
+        pendingActiveRecoveryWorkItem = nil
         guard mpv != nil else { return }
         if pictureInPictureController?.enteredBackground() == true { return }
         pauseBackgroundPlayback()
@@ -612,6 +671,8 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     @objc private func enterForeground() {
+        enteredBackgroundWhileInactive = false
+        isSceneInactive = false
         guard mpv != nil else { return }
         let wasInPictureInPicture = pictureInPictureController?.enteredForeground() == true
         if wasInPictureInPicture { return }
@@ -657,6 +718,8 @@ final class MPVPlayerViewController: UIViewController {
         pendingLoadRequest = nil
         pendingLoadRetryWorkItem?.cancel()
         pendingLoadRetryWorkItem = nil
+        pendingActiveRecoveryWorkItem?.cancel()
+        pendingActiveRecoveryWorkItem = nil
         startLoad(request)
     }
 
@@ -1025,6 +1088,8 @@ final class MPVPlayerViewController: UIViewController {
         resignFirstResponder()
         pendingLoadRetryWorkItem?.cancel()
         pendingLoadRetryWorkItem = nil
+        pendingActiveRecoveryWorkItem?.cancel()
+        pendingActiveRecoveryWorkItem = nil
         pendingSurfaceLayoutWorkItems.forEach { $0.cancel() }
         pendingSurfaceLayoutWorkItems.removeAll(keepingCapacity: false)
         pendingLoadRequest = nil

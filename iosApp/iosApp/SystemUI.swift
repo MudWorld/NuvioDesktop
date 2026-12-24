@@ -50,6 +50,9 @@ final class SystemUI: ObservableObject {
         controller.setNeedsUpdateOfHomeIndicatorAutoHidden()
         controller.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         controller.setNeedsStatusBarAppearanceUpdate()
+        if isPlayerImmersive, let composeRoot = controller as? RootComposeViewController {
+            composeRoot.focusForPlayerKeyboardIfNeeded()
+        }
 
         for child in controller.children {
             markNeedsUpdate(child)

@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.LocalFold
@@ -79,6 +80,57 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
         onDispose { systemBackRegistration(null) }
     }
     val isInPip = rememberIsInPictureInPicture()
+    val keyboardVolumeStepper = remember(runtime) { PlayerKeyboardVolumeStepper() }
+    val keyboardRegistrationToken = remember(runtime) { Any() }
+    val hasBlockingKeyboardModal = showPartyPanel ||
+        showSourcesPanel ||
+        showEpisodesPanel ||
+        showChaptersPanel ||
+        showSubtitleModal ||
+        showAudioModal ||
+        showVideoSettingsModal ||
+        showStreamInfo ||
+        showSubmitIntroModal ||
+        showSwitchEngineConfirm ||
+        showParentalGuide
+    val keyboardShortcutsAllowedState = rememberUpdatedState(
+        shouldAllowPlayerKeyboardShortcuts(
+            controlsLocked = playerControlsLocked,
+            hasModalOrPanelOpen = hasBlockingKeyboardModal,
+            isInPip = isInPip,
+        ),
+    )
+    DisposableEffect(runtime, keyboardRegistrationToken) {
+        PlayerKeyboardShortcutDispatcher.register(
+            token = keyboardRegistrationToken,
+            isAllowed = { keyboardShortcutsAllowedState.value },
+            onCommand = { command ->
+                when (command) {
+                    PlayerKeyboardCommand.TogglePlayback -> {
+                        runtime.togglePlayback(revealControls = false)
+                        true
+                    }
+                    PlayerKeyboardCommand.SeekBackward -> {
+                        runtime.seekBy(-PLAYER_KEYBOARD_SEEK_STEP_MS, revealControls = false)
+                        true
+                    }
+                    PlayerKeyboardCommand.SeekForward -> {
+                        runtime.seekBy(PLAYER_KEYBOARD_SEEK_STEP_MS, revealControls = false)
+                        true
+                    }
+                    PlayerKeyboardCommand.VolumeUp -> {
+                        runtime.adjustKeyboardVolume(deltaSteps = 1, stepper = keyboardVolumeStepper)
+                    }
+                    PlayerKeyboardCommand.VolumeDown -> {
+                        runtime.adjustKeyboardVolume(deltaSteps = -1, stepper = keyboardVolumeStepper)
+                    }
+                }
+            },
+        )
+        onDispose {
+            PlayerKeyboardShortcutDispatcher.unregister(keyboardRegistrationToken)
+        }
+    }
     val displayedPositionMs = scrubbingPositionMs ?: playbackSnapshot.positionMs
     val seasonNumber = activeSeasonNumber
     val episodeNumber = activeEpisodeNumber
@@ -976,6 +1028,25 @@ internal fun PlayerScreenRuntime.requestBack() {
     }
 }
 
+private fun PlayerScreenRuntime.adjustKeyboardVolume(
+    deltaSteps: Int,
+    stepper: PlayerKeyboardVolumeStepper,
+): Boolean {
+    val controller = gestureController ?: return false
+    val current = controller.currentVolume()?.fraction ?: return false
+    val target = stepper.nextTargetVolume(
+        currentSystemFraction = current,
+        deltaSteps = deltaSteps,
+        nowEpochMs = com.nuvio.app.features.watchprogress.WatchProgressClock.nowEpochMs(),
+    )
+    val applied = controller.setVolume(target) ?: PlayerAudioLevel(
+        fraction = target,
+        isMuted = target <= 0.001f,
+    )
+    showVolumeFeedback(applied)
+    return true
+}
+
 private fun PlayerScreenRuntime.handlePlayerControlsAction(action: PlayerControlsAction): Boolean {
     playerControlsLog.d { "action=$action ${playerControlLogContext()}" }
     when (action) {
@@ -994,9 +1065,11 @@ private fun PlayerScreenRuntime.handlePlayerControlsAction(action: PlayerControl
         PlayerControlsAction.KeyboardSeekBack -> return seekFromNativeControls(-10_000L, revealControls = false)
         PlayerControlsAction.SeekForward -> return seekFromNativeControls(10_000L)
         PlayerControlsAction.KeyboardSeekForward -> return seekFromNativeControls(10_000L, revealControls = false)
-        PlayerControlsAction.KeyboardVolumeDown,
+        PlayerControlsAction.KeyboardVolumeDown -> {
+            return adjustKeyboardVolume(deltaSteps = -1, stepper = PlayerKeyboardVolumeStepper())
+        }
         PlayerControlsAction.KeyboardVolumeUp -> {
-            return false
+            return adjustKeyboardVolume(deltaSteps = 1, stepper = PlayerKeyboardVolumeStepper())
         }
         PlayerControlsAction.ResizeMode -> cycleResizeMode()
         PlayerControlsAction.Speed -> cyclePlaybackSpeed()
