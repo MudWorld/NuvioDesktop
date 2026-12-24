@@ -23,6 +23,8 @@ internal expect object DownloadsPlatformDownloader {
 
     fun restoreItem(item: DownloadItem): DownloadItem
 
+    fun onAllItemsRestored()
+
     fun removeFile(localFileUri: String?): Boolean
 
     fun removePartialFile(destinationFileName: String): Boolean

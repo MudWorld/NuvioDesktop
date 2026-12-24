@@ -336,8 +336,15 @@ fun DownloadsQueueSheet(onDismiss: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            val orderedResolving = remember(resolving) {
+                resolving.entries.sortedWith(
+                    compareBy<Map.Entry<String, AutoDownloadRequest>> { it.value.title.lowercase() }
+                        .thenBy { it.value.seasonNumber ?: Int.MAX_VALUE }
+                        .thenBy { it.value.episodeNumber ?: Int.MAX_VALUE },
+                )
+            }
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
-                items(items = resolving.entries.toList(), key = { "resolving-" + it.key }) { (key, request) ->
+                items(items = orderedResolving, key = { "resolving-" + it.key }) { (key, request) ->
                     QueueRow(
                         imageUrl = request.episodeThumbnail ?: request.background ?: request.poster,
                         title = request.title,

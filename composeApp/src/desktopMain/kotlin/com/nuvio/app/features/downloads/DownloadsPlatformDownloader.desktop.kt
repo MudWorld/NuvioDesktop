@@ -44,6 +44,8 @@ internal actual object DownloadsPlatformDownloader {
             item
         }
 
+    actual fun onAllItemsRestored() = Unit
+
     actual fun start(
         request: DownloadPlatformRequest,
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,

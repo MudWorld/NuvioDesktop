@@ -65,6 +65,7 @@ import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
+import com.nuvio.app.features.friends.SuppressFriendsFloatingButton
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -102,6 +103,7 @@ fun DownloadsScreen(
     var selection by remember(selectedShowId) { mutableStateOf(emptySet<String>()) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
+    SuppressFriendsFloatingButton(active = selecting)
 
     val showItems = remember(selectedShowId, uiState.items) {
         selectedShowId?.let { id -> uiState.items.filter { it.parentMetaId == id }.sortedForSeriesDownloads() }

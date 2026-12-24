@@ -198,6 +198,93 @@ object DownloadsRepository {
     }
 
     /**
+     * WatchParty: batch one-tap downloads (multi-selected episodes or full season).
+     * Registers all episodes immediately in [resolving] so badges and the queue badge appear right away,
+     * then resolves stream links strictly in episode order while already-found episodes start downloading.
+     */
+    fun downloadBatchAutomatically(requests: List<AutoDownloadRequest>) {
+        ensureLoaded()
+        if (requests.isEmpty()) return
+        val plan = planBatchAutoDownloads(
+            requests = requests,
+            existingItems = _uiState.value.items,
+            resolvingKeys = _resolving.value.keys,
+        )
+        plan.pausedDownloadIdsToResume.forEach(::resumeDownload)
+
+        if (plan.requestsToResolve.isEmpty()) {
+            val message = when {
+                plan.pausedDownloadIdsToResume.size == 1 -> "Download wird fortgesetzt"
+                plan.pausedDownloadIdsToResume.size > 1 -> "${plan.pausedDownloadIdsToResume.size} Downloads werden fortgesetzt"
+                else -> "Alle ausgewählten Folgen sind schon heruntergeladen"
+            }
+            com.nuvio.app.core.ui.NuvioToastController.show(message)
+            return
+        }
+
+        val entries = plan.requestsToResolve.map { req ->
+            buildLogicalKey(req.parentMetaId, req.seasonNumber, req.episodeNumber) to req
+        }
+        _resolving.update { current -> current + entries }
+
+        val totalStarted = entries.size + plan.pausedDownloadIdsToResume.size
+        com.nuvio.app.core.ui.NuvioToastController.show(
+            if (totalStarted == 1) "Download wird vorbereitet …" else "$totalStarted Folgen werden vorbereitet …",
+        )
+
+        smartScope.launch {
+            var missingLinks = 0
+            for ((key, request) in entries) {
+                try {
+                    if (key !in _resolving.value) continue
+                    val parts = resolveMutex.withLock {
+                        if (key !in _resolving.value) emptyList() else findBestDownloadStreams(request)
+                    }
+                    if (key !in _resolving.value) continue
+                    if (parts.isEmpty()) {
+                        missingLinks += 1
+                        continue
+                    }
+                    for (stream in parts) {
+                        val partKey = buildLogicalKey(request.parentMetaId, request.seasonNumber, request.episodeNumber) +
+                            (splitPartLabelPattern.find(stream.name.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+                                ?.takeIf { it > 1 && request.seasonNumber != null }?.let { "|p$it" } ?: "")
+                        if (_uiState.value.items.any { it.logicalContentKey == partKey && it.status == DownloadStatus.Completed }) continue
+                        enqueueFromStream(
+                            contentType = request.contentType,
+                            videoId = request.videoId,
+                            parentMetaId = request.parentMetaId,
+                            parentMetaType = request.parentMetaType,
+                            title = request.title,
+                            logo = request.logo,
+                            poster = request.poster,
+                            background = request.background,
+                            seasonNumber = request.seasonNumber,
+                            episodeNumber = request.episodeNumber,
+                            episodeTitle = request.episodeTitle,
+                            episodeThumbnail = request.episodeThumbnail,
+                            stream = stream,
+                            autoDownload = true,
+                            triedHosts = (request.excludeHosts + urlHost(stream.playableDirectUrl)).filter { it.isNotBlank() }.distinct(),
+                        )
+                    }
+                } finally {
+                    _resolving.update { it - key }
+                }
+            }
+            if (missingLinks > 0) {
+                com.nuvio.app.core.ui.NuvioToastController.show(
+                    if (missingLinks == 1) {
+                        "Bei 1 Folge wurde kein herunterladbarer Link gefunden"
+                    } else {
+                        "Bei $missingLinks Folgen wurde kein herunterladbarer Link gefunden"
+                    },
+                )
+            }
+        }
+    }
+
+    /**
      * WatchParty: a one-tap download whose source failed (three attempts) is searched again without the hosts that
      * failed, up to four hosts; a part that is already on the device stays.
      */
@@ -779,6 +866,7 @@ object DownloadsRepository {
         val payload = DownloadsStorage.loadPayload().orEmpty().trim()
         if (payload.isEmpty()) {
             _uiState.value = DownloadsUiState()
+            DownloadsPlatformDownloader.onAllItemsRestored()
             notifyLiveStatusPlatform()
             return
         }
@@ -804,6 +892,7 @@ object DownloadsRepository {
         if (shouldPersistNormalized) {
             persist()
         }
+        DownloadsPlatformDownloader.onAllItemsRestored()
         pumpQueue()
     }
 
@@ -951,7 +1040,7 @@ private data class StoredDownloadsPayload(
     val items: List<DownloadItem> = emptyList(),
 )
 
-private object DownloadsCodec {
+internal object DownloadsCodec {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true

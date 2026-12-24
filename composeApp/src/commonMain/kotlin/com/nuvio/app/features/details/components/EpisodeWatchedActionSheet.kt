@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAddCheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Downloading
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -182,16 +183,24 @@ fun SeasonWatchedActionSheet(
     onDismiss: () -> Unit,
     onToggleSeasonWatched: () -> Unit,
     onMarkPreviousSeasonsWatched: () -> Unit,
+    /** WatchParty: bulk download or delete all episodes of this season. */
+    downloadableEpisodeCount: Int = 0,
+    downloadedEpisodeCount: Int = 0,
+    inProgressEpisodeCount: Int = 0,
+    onDownloadSeason: (() -> Unit)? = null,
+    onDeleteSeasonDownloads: (() -> Unit)? = null,
+    onShowDownloads: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
+    val close: () -> Unit = {
+        coroutineScope.launch {
+            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
+        }
+    }
 
     NuvioModalBottomSheet(
-        onDismissRequest = {
-            coroutineScope.launch {
-                dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-            }
-        },
+        onDismissRequest = close,
         sheetState = sheetState,
     ) {
         Column(
@@ -209,6 +218,44 @@ fun SeasonWatchedActionSheet(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             )
             NuvioBottomSheetDivider()
+            if (downloadableEpisodeCount > 0 && onDownloadSeason != null) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.Download,
+                    title = "Ganze Staffel herunterladen ($downloadableEpisodeCount ${if (downloadableEpisodeCount == 1) "Folge" else "Folgen"})",
+                    onClick = {
+                        onDownloadSeason()
+                        close()
+                    },
+                )
+            } else if (inProgressEpisodeCount > 0 && onShowDownloads != null) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.Downloading,
+                    title = "Staffel wird heruntergeladen – Warteschlange anzeigen",
+                    onClick = {
+                        close()
+                        onShowDownloads()
+                    },
+                )
+            } else if (downloadedEpisodeCount > 0 && onShowDownloads != null) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.DownloadDone,
+                    title = "Ganze Staffel schon heruntergeladen",
+                    onClick = {
+                        close()
+                        onShowDownloads()
+                    },
+                )
+            }
+            if (downloadedEpisodeCount > 0 && onDeleteSeasonDownloads != null) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.Delete,
+                    title = "Staffel-Downloads löschen ($downloadedEpisodeCount)",
+                    onClick = {
+                        onDeleteSeasonDownloads()
+                        close()
+                    },
+                )
+            }
             NuvioBottomSheetActionRow(
                 icon = Icons.Default.PlaylistAddCheckCircle,
                 title = if (isSeasonWatched) {
@@ -218,9 +265,7 @@ fun SeasonWatchedActionSheet(
                 },
                 onClick = {
                     onToggleSeasonWatched()
-                    coroutineScope.launch {
-                        dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-                    }
+                    close()
                 },
             )
             if (canMarkPreviousSeasons) {
@@ -229,9 +274,7 @@ fun SeasonWatchedActionSheet(
                     title = stringResource(Res.string.episode_mark_previous_seasons_watched),
                     onClick = {
                         onMarkPreviousSeasonsWatched()
-                        coroutineScope.launch {
-                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-                        }
+                        close()
                     },
                 )
             }

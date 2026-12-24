@@ -53,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -87,6 +88,10 @@ import com.nuvio.app.core.ui.ResizeForKeyboard
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.party.UnreadBadge
 import com.nuvio.app.isDesktop
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
@@ -102,6 +107,35 @@ internal val LocalFriendsBarAllowed = staticCompositionLocalOf { true }
 
 /** True on the tabs screen when the docked right bar is currently shown. */
 internal val LocalFriendsBarVisible = compositionLocalOf { false }
+
+/**
+ * WatchParty: screens showing a bottom action bar (like multi-select delete/download) suppress the
+ * floating iOS "Freunde" pill so it never covers the action button on the bottom right.
+ */
+internal object FriendsFloatingButtonVisibility {
+    private val activeSuppressors = MutableStateFlow(0)
+    private val _suppressed = MutableStateFlow(false)
+    val suppressed: StateFlow<Boolean> = _suppressed.asStateFlow()
+
+    fun acquire() {
+        val next = activeSuppressors.updateAndGet { it + 1 }
+        _suppressed.value = next > 0
+    }
+
+    fun release() {
+        val next = activeSuppressors.updateAndGet { (it - 1).coerceAtLeast(0) }
+        _suppressed.value = next > 0
+    }
+}
+
+@Composable
+internal fun SuppressFriendsFloatingButton(active: Boolean) {
+    if (!active) return
+    DisposableEffect(Unit) {
+        FriendsFloatingButtonVisibility.acquire()
+        onDispose { FriendsFloatingButtonVisibility.release() }
+    }
+}
 
 /** Version A is on: the bar stands at the right edge of the main pages. */
 @Composable
@@ -214,7 +248,8 @@ internal fun FriendsWindow(barVisible: Boolean, onOpenMedia: (FriendMedia) -> Un
     val preferences by FriendsSettings.state.collectAsStateWithLifecycle()
     val open by FriendsPanelController.windowOpen.collectAsStateWithLifecycle()
     val state by FriendsRepository.state.collectAsStateWithLifecycle()
-    val showOnIos = !isDesktop && !open && preferences.layout != FriendsLayout.Off
+    val pillSuppressed by FriendsFloatingButtonVisibility.suppressed.collectAsStateWithLifecycle()
+    val showOnIos = !isDesktop && !open && !pillSuppressed && preferences.layout != FriendsLayout.Off
     val showOnDesktop = isDesktop && (preferences.layout == FriendsLayout.Window || open)
     if (!available || barVisible || (!showOnIos && !showOnDesktop)) return
     val tokens = MaterialTheme.nuvio

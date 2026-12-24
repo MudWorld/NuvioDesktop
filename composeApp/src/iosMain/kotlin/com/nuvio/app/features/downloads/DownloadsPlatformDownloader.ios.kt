@@ -1,5 +1,7 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.profiles.MAX_PROFILES
+import com.nuvio.app.features.profiles.ProfileRepository
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.addressOf
@@ -114,6 +116,7 @@ fun resumeDownloadsForAppForeground() {
 
 private val bgBridgeLock = NSLock()
 private var activeBgBridgeTransfers = 0
+private var allProfilesLegacyMigrationDone = false
 private val activeHostDownloads = HashMap<String, Int>()
 
 private fun retainHostDownload(url: String): Int {
@@ -398,6 +401,43 @@ internal actual object DownloadsPlatformDownloader {
         migrateSubtitlesForVideoPath(oldVideoPath = existingPath, newVideoPath = targetPath)
         pruneEmptyParentDirsWithinDocuments(existingPath)
         return item.copy(localFileUri = fileUriForPath(targetPath))
+    }
+
+    actual fun onAllItemsRestored() {
+        bgBridgeLock.lock()
+        val alreadyRan = allProfilesLegacyMigrationDone
+        allProfilesLegacyMigrationDone = true
+        bgBridgeLock.unlock()
+        if (alreadyRan) return
+
+        val fm = NSFileManager.defaultManager
+        val legacyDir = legacyDownloadsDirectoryPath()
+        if (!fm.fileExistsAtPath(legacyDir)) return
+
+        val activeProfileId = ProfileRepository.activeProfileId
+        for (profileId in 1..MAX_PROFILES) {
+            if (profileId == activeProfileId) continue
+            val payload = DownloadsStorage.loadPayloadForProfile(profileId).orEmpty().trim()
+            if (payload.isEmpty()) continue
+            val decoded = DownloadsCodec.decodeItems(payload)
+            if (decoded.isEmpty()) continue
+            var changed = false
+            val migrated = decoded.map { item ->
+                val updated = if (item.status == DownloadStatus.Downloading) {
+                    migrateArtworkFilesIfNeeded(item)
+                    migrateLegacyPartialFilesIfNeeded(item.fileName)
+                    item
+                } else {
+                    restoreItem(item)
+                }
+                if (updated != item) changed = true
+                updated
+            }
+            if (changed) {
+                DownloadsStorage.savePayloadForProfile(profileId, DownloadsCodec.encodeItems(migrated))
+            }
+        }
+        cleanupOrphanedLegacyTechFiles()
     }
 
     actual fun removeFile(localFileUri: String?): Boolean {
@@ -911,6 +951,47 @@ private fun migrateSubtitlesForVideoPath(oldVideoPath: String, newVideoPath: Str
             BackgroundDownloadBridge.host?.setExcludedFromBackup(targetDir)
         }
     }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun cleanupOrphanedLegacyTechFiles() {
+    val fm = NSFileManager.defaultManager
+    val legacyDir = legacyDownloadsDirectoryPath()
+    if (!fm.fileExistsAtPath(legacyDir)) return
+    val entries = fm.contentsOfDirectoryAtPath(legacyDir, error = null) ?: return
+    for (raw in entries) {
+        val name = raw as? String ?: continue
+        if (name.isBlank() || name == "." || name == "..") continue
+        val oldPath = "$legacyDir/$name"
+        when {
+            IosDownloadFilesLayout.isArtworkDownloadFile(name) -> {
+                val newPath = "${downloadArtworkDirectoryPath()}/$name"
+                if (fm.fileExistsAtPath(newPath)) {
+                    removePathIfExists(oldPath)
+                } else {
+                    fm.moveItemAtPath(srcPath = oldPath, toPath = newPath, error = null)
+                }
+            }
+            name.endsWith(".part") || name.endsWith(".hls_parts") || name.endsWith(".mp4_parts") -> {
+                val baseName = name.substringBeforeLast('.')
+                val suffix = name.substringAfterLast('.')
+                val stagingKey = IosDownloadFilesLayout.stagingKeyFor(baseName)
+                val newPath = "${downloadStagingDirectoryPath()}/$stagingKey.$suffix"
+                if (fm.fileExistsAtPath(newPath)) {
+                    removePathIfExists(oldPath)
+                } else {
+                    fm.moveItemAtPath(srcPath = oldPath, toPath = newPath, error = null)
+                }
+            }
+            name.endsWith(".subtitles") -> {
+                val videoSibling = "$legacyDir/${name.removeSuffix(".subtitles")}"
+                if (!fm.fileExistsAtPath(videoSibling)) {
+                    removePathIfExists(oldPath)
+                }
+            }
+        }
+    }
+    rmdir(legacyDir)
 }
 
 @OptIn(ExperimentalForeignApi::class)

@@ -38,6 +38,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,6 +88,9 @@ import com.nuvio.app.features.details.formatRuntimeFromMinutes
 import com.nuvio.app.features.details.groupedEpisodesForDisplay
 import com.nuvio.app.features.details.preferredEpisodeNumberForSeason
 import com.nuvio.app.features.details.seasonSortKey
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.SelectionMark
+import com.nuvio.app.features.downloads.isEpisodeDownloadableForSelection
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
 import com.nuvio.app.features.watchprogress.buildPlaybackVideoId
 import com.nuvio.app.features.watching.application.WatchingState
@@ -106,6 +112,8 @@ fun DetailSeriesContent(
     horizontalScrollPadding: Dp = 0.dp,
     preferredSeasonNumber: Int? = null,
     preferredEpisodeNumber: Int? = null,
+    selectedSeason: Int? = null,
+    onSeasonSelect: ((Int) -> Unit)? = null,
     episodeCardStyle: MetaEpisodeCardStyle = MetaEpisodeCardStyle.Horizontal,
     progressByVideoId: Map<String, WatchProgressEntry> = emptyMap(),
     watchedKeys: Set<String> = emptySet(),
@@ -115,6 +123,10 @@ fun DetailSeriesContent(
     onEpisodeClick: ((MetaVideo) -> Unit)? = null,
     onEpisodeLongPress: ((MetaVideo) -> Unit)? = null,
     onSeasonLongPress: ((Int) -> Unit)? = null,
+    selectionMode: Boolean = false,
+    selectedEpisodeKeys: Set<String> = emptySet(),
+    onToggleSelectionMode: (() -> Unit)? = null,
+    onToggleEpisodeSelection: ((MetaVideo) -> Unit)? = null,
 ) {
     val hasVideos = meta.videos.isNotEmpty()
     if (meta.type != "series" && !hasVideos) return
@@ -174,10 +186,21 @@ fun DetailSeriesContent(
     val defaultSeason = preferredSeasonNumber
         ?.takeIf { it in groupedEpisodes }
         ?: seasons.first()
-    var selectedSeasonOverride by rememberSaveable(meta.id) { mutableStateOf<Int?>(null) }
-    val currentSeason = selectedSeasonOverride
+    var localSelectedSeasonOverride by rememberSaveable(meta.id) { mutableStateOf<Int?>(null) }
+    val effectiveOverride = selectedSeason ?: localSelectedSeasonOverride
+    val currentSeason = effectiveOverride
         ?.takeIf { it in groupedEpisodes }
         ?: defaultSeason
+    val handleSeasonSelect: (Int) -> Unit = { season ->
+        localSelectedSeasonOverride = season
+        onSeasonSelect?.invoke(season)
+    }
+
+    val downloadsUiState by remember {
+        DownloadsRepository.ensureLoaded()
+        DownloadsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val resolvingMap by DownloadsRepository.resolving.collectAsStateWithLifecycle()
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val sizing = seriesContentSizing(maxWidth.value)
@@ -193,7 +216,7 @@ fun DetailSeriesContent(
                 currentSeason = currentSeason,
                 sizing = sizing,
                 horizontalScrollPadding = horizontalScrollPadding,
-                onSelect = { selectedSeasonOverride = it },
+                onSelect = handleSeasonSelect,
                 onLongPress = onSeasonLongPress,
             )
 
@@ -213,13 +236,17 @@ fun DetailSeriesContent(
                 Column(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    if (!isDesktop || seasons.size <= 1) {
-                        DetailSectionTitle(
+                    if (!isDesktop || seasons.size <= 1 || onToggleSelectionMode != null) {
+                        SeasonEpisodesActionHeader(
                             title = if (meta.type != "series" && seasonForContent <= 0) {
                                 stringResource(Res.string.details_videos)
                             } else {
                                 seasonForContent.label()
                             },
+                            sizing = sizing,
+                            selectionMode = selectionMode,
+                            onTitleLongPress = onSeasonLongPress?.let { handler -> { handler(seasonForContent) } },
+                            onToggleSelectionMode = onToggleSelectionMode,
                         )
                     }
                     val seasonEpisodes = groupedEpisodes.getValue(seasonForContent)
@@ -243,6 +270,11 @@ fun DetailSeriesContent(
                             ),
                             onEpisodeClick = onEpisodeClick,
                             onEpisodeLongPress = onEpisodeLongPress,
+                            selectionMode = selectionMode,
+                            selectedEpisodeKeys = selectedEpisodeKeys,
+                            downloadedItems = downloadsUiState.items,
+                            resolvingKeys = resolvingMap.keys,
+                            onToggleEpisodeSelection = onToggleEpisodeSelection,
                         )
                     } else {
                         Column(
@@ -254,6 +286,13 @@ fun DetailSeriesContent(
                                     seasonNumber = episode.season,
                                     episodeNumber = episode.episode,
                                     fallbackVideoId = episode.id,
+                                )
+                                val selectionKey = DownloadsRepository.logicalKeyFor(meta.id, episode.season, episode.episode)
+                                val downloadableForSelection = isEpisodeDownloadableForSelection(
+                                    parentMetaId = meta.id,
+                                    episode = episode,
+                                    existingItems = downloadsUiState.items,
+                                    resolvingKeys = resolvingMap.keys,
                                 )
                                 EpisodeListCard(
                                     video = episode,
@@ -273,6 +312,10 @@ fun DetailSeriesContent(
                                     sizing = sizing,
                                     onClick = { onEpisodeClick?.invoke(episode) },
                                     onLongPress = { onEpisodeLongPress?.invoke(episode) },
+                                    selectionMode = selectionMode,
+                                    isSelected = selectionKey in selectedEpisodeKeys,
+                                    isDownloadableForSelection = downloadableForSelection,
+                                    onToggleSelection = { onToggleEpisodeSelection?.invoke(episode) },
                                 )
                             }
                         }
@@ -293,6 +336,8 @@ internal fun DetailSeriesListHeader(
     onSeasonSelect: (Int) -> Unit,
     onSeasonLongPress: ((Int) -> Unit)?,
     modifier: Modifier = Modifier,
+    selectionMode: Boolean = false,
+    onToggleSelectionMode: (() -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val sizing = seriesContentSizing(maxWidth.value)
@@ -307,12 +352,97 @@ internal fun DetailSeriesListHeader(
                 onSelect = onSeasonSelect,
                 onLongPress = onSeasonLongPress,
             )
-            if (seasons.size == 1) {
-                DetailSectionTitle(
+            if (seasons.size == 1 || onToggleSelectionMode != null) {
+                SeasonEpisodesActionHeader(
                     title = if (meta.type != "series" && currentSeason <= 0) {
                         stringResource(Res.string.details_videos)
                     } else {
                         currentSeason.label()
+                    },
+                    sizing = sizing,
+                    selectionMode = selectionMode,
+                    onTitleLongPress = onSeasonLongPress?.let { handler -> { handler(currentSeason) } },
+                    onToggleSelectionMode = onToggleSelectionMode,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SeasonEpisodesActionHeader(
+    title: String,
+    sizing: SeriesContentSizing,
+    selectionMode: Boolean,
+    onTitleLongPress: (() -> Unit)?,
+    onToggleSelectionMode: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .then(
+                    if (onTitleLongPress != null) {
+                        Modifier.combinedClickable(
+                            onClick = {},
+                            onLongClick = onTitleLongPress,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
+            DetailSectionTitle(title = title)
+        }
+        if (onToggleSelectionMode != null) {
+            Spacer(modifier = Modifier.width(12.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        if (selectionMode) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        },
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (selectionMode) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            Color.White.copy(alpha = 0.2f)
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                    )
+                    .clickable(onClick = onToggleSelectionMode)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!selectionMode) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Text(
+                    text = if (selectionMode) "Fertig" else "Auswählen",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = sizing.seasonToggleTextSize,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = if (selectionMode) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
             }
@@ -332,6 +462,10 @@ internal fun DetailSeriesListEpisode(
     onEpisodeClick: ((MetaVideo) -> Unit)?,
     onEpisodeLongPress: ((MetaVideo) -> Unit)?,
     modifier: Modifier = Modifier,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    isDownloadableForSelection: Boolean = true,
+    onToggleSelection: (() -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val sizing = seriesContentSizing(maxWidth.value)
@@ -359,6 +493,10 @@ internal fun DetailSeriesListEpisode(
             sizing = sizing,
             onClick = { onEpisodeClick?.invoke(episode) },
             onLongPress = { onEpisodeLongPress?.invoke(episode) },
+            selectionMode = selectionMode,
+            isSelected = isSelected,
+            isDownloadableForSelection = isDownloadableForSelection,
+            onToggleSelection = onToggleSelection,
         )
     }
 }
@@ -729,6 +867,11 @@ private fun EpisodeHorizontalRow(
     preferredEpisodeNumber: Int? = null,
     onEpisodeClick: ((MetaVideo) -> Unit)?,
     onEpisodeLongPress: ((MetaVideo) -> Unit)?,
+    selectionMode: Boolean = false,
+    selectedEpisodeKeys: Set<String> = emptySet(),
+    downloadedItems: List<com.nuvio.app.features.downloads.DownloadItem> = emptyList(),
+    resolvingKeys: Set<String> = emptySet(),
+    onToggleEpisodeSelection: ((MetaVideo) -> Unit)? = null,
 ) {
     val rowMetrics = rememberEpisodeHorizontalCardMetrics(maxWidthDp)
     val listState = rememberLazyListState()
@@ -772,6 +915,13 @@ private fun EpisodeHorizontalRow(
                 episodeNumber = episode.episode,
                 fallbackVideoId = episode.id,
             )
+            val selectionKey = DownloadsRepository.logicalKeyFor(parentMetaId, episode.season, episode.episode)
+            val downloadableForSelection = isEpisodeDownloadableForSelection(
+                parentMetaId = parentMetaId,
+                episode = episode,
+                existingItems = downloadedItems,
+                resolvingKeys = resolvingKeys,
+            )
             EpisodeHorizontalCard(
                 video = episode,
                 parentMetaId = parentMetaId,
@@ -790,6 +940,10 @@ private fun EpisodeHorizontalRow(
                 metrics = rowMetrics,
                 onClick = { onEpisodeClick?.invoke(episode) },
                 onLongPress = { onEpisodeLongPress?.invoke(episode) },
+                selectionMode = selectionMode,
+                isSelected = selectionKey in selectedEpisodeKeys,
+                isDownloadableForSelection = downloadableForSelection,
+                onToggleSelection = { onToggleEpisodeSelection?.invoke(episode) },
             )
         }
     }
@@ -809,6 +963,10 @@ private fun EpisodeHorizontalCard(
     metrics: EpisodeHorizontalCardMetrics,
     onClick: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    isDownloadableForSelection: Boolean = true,
+    onToggleSelection: (() -> Unit)? = null,
 ) {
     val cardShape = RoundedCornerShape(metrics.cornerRadius)
     val ratingLabel = remember(imdbRating, episodeRatingsVisibility, isWatched) {
@@ -838,11 +996,30 @@ private fun EpisodeHorizontalCard(
                 surface = NuvioCardDepthSurface.EpisodeCards,
                 fallbackBorderAlpha = 0.12f,
             )
-            .posterCardClickable(
-                onClick = onClick,
-                onLongClick = onLongPress,
-                zoomImageUrl = imageUrl,
-                zoomCornerRadius = metrics.cornerRadius,
+            .then(
+                if (selectionMode && isSelected) {
+                    Modifier.border(
+                        width = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = cardShape,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (selectionMode) {
+                    Modifier.clickable(enabled = isDownloadableForSelection) {
+                        onToggleSelection?.invoke()
+                    }
+                } else {
+                    Modifier.posterCardClickable(
+                        onClick = onClick,
+                        onLongClick = onLongPress,
+                        zoomImageUrl = imageUrl,
+                        zoomCornerRadius = metrics.cornerRadius,
+                    )
+                },
             ),
     ) {
         val shouldBlurArtwork = blurUnwatchedEpisodes && !isWatched
@@ -873,7 +1050,7 @@ private fun EpisodeHorizontalCard(
                 ),
         )
 
-        // WatchParty: download ring / downloaded sign top right, next to the watched badge
+        // WatchParty: selection check in multi-select mode, otherwise download ring / downloaded badge
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -881,12 +1058,16 @@ private fun EpisodeHorizontalCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            com.nuvio.app.features.downloads.EpisodeDownloadBadge(
-                parentMetaId = parentMetaId,
-                seasonNumber = video.season,
-                episodeNumber = video.episode,
-                videoId = video.id,
-            )
+            if (selectionMode && isDownloadableForSelection) {
+                SelectionMark(selected = isSelected)
+            } else {
+                com.nuvio.app.features.downloads.EpisodeDownloadBadge(
+                    parentMetaId = parentMetaId,
+                    seasonNumber = video.season,
+                    episodeNumber = video.episode,
+                    videoId = video.id,
+                )
+            }
             NuvioAnimatedWatchedBadge(isVisible = isWatched)
         }
 
@@ -1255,6 +1436,10 @@ private fun EpisodeListCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    isDownloadableForSelection: Boolean = true,
+    onToggleSelection: (() -> Unit)? = null,
 ) {
     val cornerRadius = rememberPosterCardStyleUiState().cornerRadiusDp.dp
     val cardShape = RoundedCornerShape(cornerRadius)
@@ -1270,16 +1455,29 @@ private fun EpisodeListCard(
             .clip(cardShape)
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
             .border(
-                width = 1.dp,
-                color = Color.White.copy(alpha = 0.1f),
+                width = if (selectionMode && isSelected) 2.dp else 1.dp,
+                color = if (selectionMode && isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    Color.White.copy(alpha = 0.1f)
+                },
                 shape = cardShape,
             )
-            .combinedClickable(
-                enabled = onClick != null || onLongPress != null,
-                onClick = { onClick?.invoke() },
-                onLongClick = onLongPress,
-            )
-            .secondaryClick(onLongPress),
+            .then(
+                if (selectionMode) {
+                    Modifier.clickable(enabled = isDownloadableForSelection) {
+                        onToggleSelection?.invoke()
+                    }
+                } else {
+                    Modifier
+                        .combinedClickable(
+                            enabled = onClick != null || onLongPress != null,
+                            onClick = { onClick?.invoke() },
+                            onLongClick = onLongPress,
+                        )
+                        .secondaryClick(onLongPress)
+                },
+            ),
     ) {
         Row(
             modifier = Modifier.fillMaxSize(),
@@ -1342,13 +1540,17 @@ private fun EpisodeListCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    com.nuvio.app.features.downloads.EpisodeDownloadBadge(
-                        parentMetaId = parentMetaId,
-                        seasonNumber = video.season,
-                        episodeNumber = video.episode,
-                        videoId = video.id,
-                        size = 26.dp,
-                    )
+                    if (selectionMode && isDownloadableForSelection) {
+                        SelectionMark(selected = isSelected)
+                    } else {
+                        com.nuvio.app.features.downloads.EpisodeDownloadBadge(
+                            parentMetaId = parentMetaId,
+                            seasonNumber = video.season,
+                            episodeNumber = video.episode,
+                            videoId = video.id,
+                            size = 26.dp,
+                        )
+                    }
                     NuvioAnimatedWatchedBadge(isVisible = isWatched)
                 }
             }

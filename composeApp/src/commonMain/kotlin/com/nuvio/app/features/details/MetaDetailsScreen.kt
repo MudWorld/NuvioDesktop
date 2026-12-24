@@ -1,5 +1,6 @@
 package com.nuvio.app.features.details
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -8,6 +9,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -51,9 +54,12 @@ import androidx.compose.material.icons.filled.PlaylistAddCheckCircle
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -100,6 +106,7 @@ import com.nuvio.app.core.ui.verticalBarWidth
 import com.nuvio.app.core.ui.NuvioCardDepthSurface
 import com.nuvio.app.core.ui.NuvioPosterZoomActionOverlay
 import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.core.ui.PlatformBackHandler
 import com.nuvio.app.core.ui.PosterZoomAnchor
 import com.nuvio.app.core.ui.PosterZoomAnchorHolder
 import com.nuvio.app.core.ui.PosterZoomOverlayAction
@@ -132,6 +139,10 @@ import com.nuvio.app.features.details.components.SeasonWatchedActionSheet
 import com.nuvio.app.features.details.components.TabletDetailBackdrop
 import com.nuvio.app.features.details.components.TabletDetailHero
 import com.nuvio.app.features.details.components.TrailerPlayerPopup
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.isEpisodeDownloadableForSelection
+import com.nuvio.app.features.downloads.summarizeSeasonDownloads
+import com.nuvio.app.features.friends.SuppressFriendsFloatingButton
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
 import com.nuvio.app.features.library.LibraryRepository
@@ -701,13 +712,18 @@ fun MetaDetailsScreen(
                     seriesActionVideo?.id?.takeIf { it.isNotBlank() } ?: action.videoId
                 }
                 val hasEpisodes = meta.videos.any { it.season != null || it.episode != null }
+                val allGroupedEpisodes = remember(meta.videos) {
+                    meta.groupedEpisodesForDisplay()
+                }
+                val allSeasons = remember(allGroupedEpisodes) {
+                    allGroupedEpisodes.keys.sortedBy(::seasonSortKey)
+                }
                 val episodeListGroupedEpisodes = remember(
-                    meta.videos,
-                    meta.type,
+                    allGroupedEpisodes,
                     metaScreenSettingsUiState.episodeCardStyle,
                 ) {
                     if (metaScreenSettingsUiState.episodeCardStyle == MetaEpisodeCardStyle.List) {
-                        meta.groupedEpisodesForDisplay()
+                        allGroupedEpisodes
                     } else {
                         emptyMap()
                     }
@@ -719,11 +735,35 @@ fun MetaDetailsScreen(
                     mutableStateOf<Int?>(null)
                 }
                 val defaultEpisodeListSeason = seriesAction?.seasonNumber
-                    ?.takeIf { it in episodeListGroupedEpisodes }
-                    ?: episodeListSeasons.firstOrNull()
+                    ?.takeIf { it in allGroupedEpisodes }
+                    ?: allSeasons.firstOrNull()
                 val currentEpisodeListSeason = selectedEpisodeListSeason
-                    ?.takeIf { it in episodeListGroupedEpisodes }
+                    ?.takeIf { it in allGroupedEpisodes }
                     ?: defaultEpisodeListSeason
+                val downloadsUiState by remember {
+                    DownloadsRepository.ensureLoaded()
+                    DownloadsRepository.uiState
+                }.collectAsStateWithLifecycle()
+                val resolvingDownloads by DownloadsRepository.resolving.collectAsStateWithLifecycle()
+                var episodeSelectionMode by rememberSaveable(meta.id) { mutableStateOf(false) }
+                var selectedEpisodeKeys by remember(meta.id) { mutableStateOf(emptySet<String>()) }
+                SuppressFriendsFloatingButton(active = episodeSelectionMode)
+                PlatformBackHandler(enabled = episodeSelectionMode) {
+                    episodeSelectionMode = false
+                    selectedEpisodeKeys = emptySet()
+                }
+                val toggleEpisodeSelectionMode: () -> Unit = {
+                    episodeSelectionMode = !episodeSelectionMode
+                    selectedEpisodeKeys = emptySet()
+                }
+                val toggleEpisodeSelection: (MetaVideo) -> Unit = { video ->
+                    val key = DownloadsRepository.logicalKeyFor(meta.id, video.season, video.episode)
+                    selectedEpisodeKeys = if (key in selectedEpisodeKeys) {
+                        selectedEpisodeKeys - key
+                    } else {
+                        selectedEpisodeKeys + key
+                    }
+                }
                 val hasProductionSection = remember(meta) {
                     meta.productionCompanies.isNotEmpty() || meta.networks.isNotEmpty()
                 }
@@ -786,10 +826,15 @@ fun MetaDetailsScreen(
                     }
                 }
                 val onBackFromDetails: () -> Unit = {
-                    isLeavingDetails = true
-                    heroTrailerReady = false
-                    heroTrailerFinished = true
-                    onBack()
+                    if (episodeSelectionMode) {
+                        episodeSelectionMode = false
+                        selectedEpisodeKeys = emptySet()
+                    } else {
+                        isLeavingDetails = true
+                        heroTrailerReady = false
+                        heroTrailerFinished = true
+                        onBack()
+                    }
                 }
                 val resolveTrailer: (MetaTrailer) -> Unit = remember(meta.id, trailerPlaybackMode, uriHandler) {
                     { trailer ->
@@ -1424,6 +1469,12 @@ fun MetaDetailsScreen(
                                         selectedEpisodeForActions = video
                                     },
                                     onSeasonLongPress = { season -> selectedSeasonForActions = season },
+                                    episodeSelectionMode = episodeSelectionMode,
+                                    selectedEpisodeKeys = selectedEpisodeKeys,
+                                    downloadedItems = downloadsUiState.items,
+                                    resolvingDownloadKeys = resolvingDownloads.keys,
+                                    onToggleEpisodeSelectionMode = toggleEpisodeSelectionMode,
+                                    onToggleEpisodeSelection = toggleEpisodeSelection,
                                     onOpenMeta = onOpenMeta,
                                     onCastClick = onCastClick,
                                     onCompanyClick = onCompanyClick,
@@ -1594,6 +1645,12 @@ fun MetaDetailsScreen(
                                     onEpisodeClick = onEpisodePlayClick,
                                     onEpisodeLongPress = { video -> selectedEpisodeForActions = video },
                                     onSeasonLongPress = { season -> selectedSeasonForActions = season },
+                                    episodeSelectionMode = episodeSelectionMode,
+                                    selectedEpisodeKeys = selectedEpisodeKeys,
+                                    downloadedItems = downloadsUiState.items,
+                                    resolvingDownloadKeys = resolvingDownloads.keys,
+                                    onToggleEpisodeSelectionMode = toggleEpisodeSelectionMode,
+                                    onToggleEpisodeSelection = toggleEpisodeSelection,
                                     onOpenMeta = onOpenMeta,
                                     onCastClick = onCastClick,
                                     onCompanyClick = onCompanyClick,
@@ -1606,7 +1663,7 @@ fun MetaDetailsScreen(
                                 key = "detail-bottom-spacer",
                                 contentType = "detail-spacer",
                             ) {
-                                Spacer(modifier = Modifier.height(nuvioSafeBottomPadding(32.dp)))
+                                Spacer(modifier = Modifier.height(nuvioSafeBottomPadding(if (episodeSelectionMode) 96.dp else 32.dp)))
                             }
                         }
                         NuvioDesktopVerticalScrollbar(
@@ -1783,6 +1840,22 @@ fun MetaDetailsScreen(
                                     todayIsoDate = todayIsoDate,
                                 )
                             }
+                            val seasonEpisodesForDownloads = remember(seasonEpisodes, allGroupedEpisodes, selectedSeason) {
+                                seasonEpisodes.ifEmpty { allGroupedEpisodes[selectedSeason].orEmpty() }
+                            }
+                            val seasonDownloadSummary = remember(
+                                meta.id,
+                                seasonEpisodesForDownloads,
+                                downloadsUiState.items,
+                                resolvingDownloads.keys,
+                            ) {
+                                summarizeSeasonDownloads(
+                                    parentMetaId = meta.id,
+                                    episodes = seasonEpisodesForDownloads,
+                                    existingItems = downloadsUiState.items,
+                                    resolvingKeys = resolvingDownloads.keys,
+                                )
+                            }
                             val previousSeasonEpisodes = remember(meta, selectedSeason, todayIsoDate) {
                                 val normalizedSelectedSeason = selectedSeason.coerceAtLeast(0)
                                 meta.releasedPlayableEpisodes(todayIsoDate)
@@ -1827,6 +1900,25 @@ fun MetaDetailsScreen(
                                         episodes = previousSeasonEpisodes,
                                         areCurrentlyWatched = false,
                                     )
+                                },
+                                downloadableEpisodeCount = seasonDownloadSummary.downloadableEpisodes.size,
+                                downloadedEpisodeCount = seasonDownloadSummary.downloadedEpisodes.size,
+                                inProgressEpisodeCount = seasonDownloadSummary.inProgressEpisodes.size,
+                                onDownloadSeason = {
+                                    downloadEpisodesBatch(meta, seasonDownloadSummary.downloadableEpisodes)
+                                },
+                                onDeleteSeasonDownloads = {
+                                    seasonDownloadSummary.downloadedEpisodes.forEach { ep ->
+                                        DownloadsRepository.deleteEpisode(
+                                            parentMetaId = meta.id,
+                                            seasonNumber = ep.season,
+                                            episodeNumber = ep.episode,
+                                            videoId = ep.id,
+                                        )
+                                    }
+                                },
+                                onShowDownloads = {
+                                    com.nuvio.app.features.downloads.DownloadsNavigation.open?.invoke(meta.id, meta.name)
                                 },
                             )
                         }
@@ -1958,6 +2050,100 @@ fun MetaDetailsScreen(
                                 },
                                 onDismiss = { selectedComment = null },
                             )
+                        }
+
+                        AnimatedVisibility(
+                            visible = episodeSelectionMode,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .zIndex(5f),
+                            enter = slideInVertically { it },
+                            exit = slideOutVertically { it },
+                        ) {
+                            val visibleSeasonEpisodes = remember(allGroupedEpisodes, currentEpisodeListSeason) {
+                                currentEpisodeListSeason?.let { allGroupedEpisodes[it] }.orEmpty()
+                            }
+                            val visibleDownloadableKeys = remember(
+                                meta.id,
+                                visibleSeasonEpisodes,
+                                downloadsUiState.items,
+                                resolvingDownloads.keys,
+                            ) {
+                                visibleSeasonEpisodes
+                                    .filter { ep ->
+                                        isEpisodeDownloadableForSelection(
+                                            parentMetaId = meta.id,
+                                            episode = ep,
+                                            existingItems = downloadsUiState.items,
+                                            resolvingKeys = resolvingDownloads.keys,
+                                        )
+                                    }
+                                    .map { ep -> DownloadsRepository.logicalKeyFor(meta.id, ep.season, ep.episode) }
+                                    .toSet()
+                            }
+                            val allVisibleSelected = visibleDownloadableKeys.isNotEmpty() &&
+                                visibleDownloadableKeys.all { it in selectedEpisodeKeys }
+                            val selectedVideos = remember(allGroupedEpisodes, selectedEpisodeKeys, meta.id) {
+                                allGroupedEpisodes.values
+                                    .flatten()
+                                    .filter { ep ->
+                                        DownloadsRepository.logicalKeyFor(meta.id, ep.season, ep.episode) in selectedEpisodeKeys
+                                    }
+                                    .distinctBy { ep -> DownloadsRepository.logicalKeyFor(meta.id, ep.season, ep.episode) }
+                                    .sortedWith(compareBy<MetaVideo> { it.season ?: Int.MAX_VALUE }.thenBy { it.episode ?: Int.MAX_VALUE })
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                tonalElevation = 6.dp,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                        .padding(bottom = nuvioSafeBottomPadding(0.dp)),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TextButton(
+                                        enabled = visibleDownloadableKeys.isNotEmpty() || selectedEpisodeKeys.isNotEmpty(),
+                                        onClick = {
+                                            selectedEpisodeKeys = if (allVisibleSelected) {
+                                                selectedEpisodeKeys - visibleDownloadableKeys
+                                            } else {
+                                                selectedEpisodeKeys + visibleDownloadableKeys
+                                            }
+                                        },
+                                    ) {
+                                        Text(
+                                            if (allVisibleSelected) "Keine auswählen" else "Alle auswählen",
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    Button(
+                                        enabled = selectedVideos.isNotEmpty(),
+                                        onClick = {
+                                            downloadEpisodesBatch(meta, selectedVideos)
+                                            episodeSelectionMode = false
+                                            selectedEpisodeKeys = emptySet()
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Download,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            if (selectedVideos.isEmpty()) {
+                                                "Herunterladen"
+                                            } else {
+                                                "Herunterladen (${selectedVideos.size})"
+                                            },
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2260,7 +2446,7 @@ private fun downloadEpisode(meta: MetaDetails, video: MetaVideo) {
         episodeNumber = video.episode,
         fallbackVideoId = video.id,
     )
-    com.nuvio.app.features.downloads.DownloadsRepository.downloadAutomatically(
+    DownloadsRepository.downloadAutomatically(
         com.nuvio.app.features.downloads.AutoDownloadRequest(
             contentType = meta.type,
             videoId = video.id.takeIf { it.isNotBlank() } ?: playbackVideoId,
@@ -2276,6 +2462,34 @@ private fun downloadEpisode(meta: MetaDetails, video: MetaVideo) {
             episodeThumbnail = video.thumbnail,
         ),
     )
+}
+
+/** WatchParty: batch download for multi-selected episodes or an entire season in episode order. */
+private fun downloadEpisodesBatch(meta: MetaDetails, videos: List<MetaVideo>) {
+    if (videos.isEmpty()) return
+    val requests = videos.map { video ->
+        val playbackVideoId = buildPlaybackVideoId(
+            parentMetaId = meta.id,
+            seasonNumber = video.season,
+            episodeNumber = video.episode,
+            fallbackVideoId = video.id,
+        )
+        com.nuvio.app.features.downloads.AutoDownloadRequest(
+            contentType = meta.type,
+            videoId = video.id.takeIf { it.isNotBlank() } ?: playbackVideoId,
+            parentMetaId = meta.id,
+            parentMetaType = meta.type,
+            title = meta.name,
+            logo = meta.logo,
+            poster = meta.poster,
+            background = meta.background,
+            seasonNumber = video.season,
+            episodeNumber = video.episode,
+            episodeTitle = video.title,
+            episodeThumbnail = video.thumbnail,
+        )
+    }
+    DownloadsRepository.downloadBatchAutomatically(requests)
 }
 
 private fun MetaDetails.isSeriesLikeForEpisodeRatings(): Boolean {
@@ -2409,6 +2623,12 @@ private fun LazyListScope.configuredMetaSectionItems(
     onEpisodeClick: (MetaVideo) -> Unit,
     onEpisodeLongPress: (MetaVideo) -> Unit,
     onSeasonLongPress: (Int) -> Unit,
+    episodeSelectionMode: Boolean = false,
+    selectedEpisodeKeys: Set<String> = emptySet(),
+    downloadedItems: List<com.nuvio.app.features.downloads.DownloadItem> = emptyList(),
+    resolvingDownloadKeys: Set<String> = emptySet(),
+    onToggleEpisodeSelectionMode: (() -> Unit)? = null,
+    onToggleEpisodeSelection: ((MetaVideo) -> Unit)? = null,
     onOpenMeta: ((MetaPreview) -> Unit)?,
     onCastClick: ((MetaPerson, String?) -> Unit)?,
     onCompanyClick: ((MetaCompany, String) -> Unit)?,
@@ -2490,6 +2710,12 @@ private fun LazyListScope.configuredMetaSectionItems(
                     onEpisodeClick = onEpisodeClick,
                     onEpisodeLongPress = onEpisodeLongPress,
                     onSeasonLongPress = onSeasonLongPress,
+                    selectedSeriesSeason = episodeListCurrentSeason,
+                    onSeriesSeasonSelect = onEpisodeListSeasonSelect,
+                    episodeSelectionMode = episodeSelectionMode,
+                    selectedEpisodeKeys = selectedEpisodeKeys,
+                    onToggleEpisodeSelectionMode = onToggleEpisodeSelectionMode,
+                    onToggleEpisodeSelection = onToggleEpisodeSelection,
                     onOpenMeta = onOpenMeta,
                     onCastClick = onCastClick,
                     onCompanyClick = onCompanyClick,
@@ -2522,6 +2748,8 @@ private fun LazyListScope.configuredMetaSectionItems(
                     horizontalScrollPadding = contentHorizontalPadding,
                     onSeasonSelect = onEpisodeListSeasonSelect,
                     onSeasonLongPress = onSeasonLongPress,
+                    selectionMode = episodeSelectionMode,
+                    onToggleSelectionMode = onToggleEpisodeSelectionMode,
                 )
             }
         }
@@ -2532,6 +2760,13 @@ private fun LazyListScope.configuredMetaSectionItems(
             },
             contentType = { _, _ -> "detail-episode" },
         ) { index, episode ->
+            val selectionKey = DownloadsRepository.logicalKeyFor(meta.id, episode.season, episode.episode)
+            val downloadableForSelection = isEpisodeDownloadableForSelection(
+                parentMetaId = meta.id,
+                episode = episode,
+                existingItems = downloadedItems,
+                resolvingKeys = resolvingDownloadKeys,
+            )
             DetailSectionContainer(
                 horizontalPadding = contentHorizontalPadding,
                 contentMaxWidth = contentMaxWidth,
@@ -2547,6 +2782,10 @@ private fun LazyListScope.configuredMetaSectionItems(
                     blurUnwatchedEpisodes = blurUnwatchedEpisodes,
                     onEpisodeClick = onEpisodeClick,
                     onEpisodeLongPress = onEpisodeLongPress,
+                    selectionMode = episodeSelectionMode,
+                    isSelected = selectionKey in selectedEpisodeKeys,
+                    isDownloadableForSelection = downloadableForSelection,
+                    onToggleSelection = { onToggleEpisodeSelection?.invoke(episode) },
                 )
             }
         }
@@ -2719,6 +2958,12 @@ private fun ConfiguredMetaSections(
     onEpisodeClick: (MetaVideo) -> Unit,
     onEpisodeLongPress: (MetaVideo) -> Unit,
     onSeasonLongPress: (Int) -> Unit,
+    selectedSeriesSeason: Int? = null,
+    onSeriesSeasonSelect: ((Int) -> Unit)? = null,
+    episodeSelectionMode: Boolean = false,
+    selectedEpisodeKeys: Set<String> = emptySet(),
+    onToggleEpisodeSelectionMode: (() -> Unit)? = null,
+    onToggleEpisodeSelection: ((MetaVideo) -> Unit)? = null,
     onOpenMeta: ((MetaPreview) -> Unit)?,
     onCastClick: ((MetaPerson, String?) -> Unit)?,
     onCompanyClick: ((MetaCompany, String) -> Unit)?,
@@ -2821,6 +3066,8 @@ private fun ConfiguredMetaSections(
                         horizontalScrollPadding = horizontalScrollPadding,
                         preferredSeasonNumber = preferredEpisodeSeasonNumber,
                         preferredEpisodeNumber = preferredEpisodeNumber,
+                        selectedSeason = selectedSeriesSeason,
+                        onSeasonSelect = onSeriesSeasonSelect,
                         episodeCardStyle = settings.episodeCardStyle,
                         progressByVideoId = progressByVideoId,
                         watchedKeys = watchedKeys,
@@ -2830,6 +3077,10 @@ private fun ConfiguredMetaSections(
                         onEpisodeClick = onEpisodeClick,
                         onEpisodeLongPress = onEpisodeLongPress,
                         onSeasonLongPress = onSeasonLongPress,
+                        selectionMode = episodeSelectionMode,
+                        selectedEpisodeKeys = selectedEpisodeKeys,
+                        onToggleSelectionMode = onToggleEpisodeSelectionMode,
+                        onToggleEpisodeSelection = onToggleEpisodeSelection,
                     )
                 }
             }
