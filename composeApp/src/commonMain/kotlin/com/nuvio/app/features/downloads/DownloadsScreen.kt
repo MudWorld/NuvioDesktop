@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -311,6 +312,7 @@ private fun LazyListScope.downloadsOverview(
 
     if (selection == null) {
         item(key = "smart") { SmartDownloadsRow(enabled = smartDownloads) }
+        item(key = "files-app") { FilesAppInfoRow() }
         item(key = "storage") {
             val total = uiState.items.sumOf { it.sizeBytes }
             Text(
@@ -387,6 +389,45 @@ private fun SmartDownloadsRow(enabled: Boolean) {
             }
             Spacer(Modifier.width(12.dp))
             Switch(checked = enabled, onCheckedChange = { DownloadsRepository.setSmartDownloads(it) })
+        }
+    }
+}
+
+@Composable
+private fun FilesAppInfoRow() {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "In der Dateien-App verfügbar",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    "Fertige Filme und Folgen liegen sortiert unter „Auf meinem iPad“ → „WatchParty“ – auch wenn die App-Signatur abläuft.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = { DownloadsPlatformDownloader.openDownloadsDirectory() }) {
+                Text("Öffnen", fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

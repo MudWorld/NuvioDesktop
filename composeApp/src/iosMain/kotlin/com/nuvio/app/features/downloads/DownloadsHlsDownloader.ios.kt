@@ -51,16 +51,21 @@ private const val IOS_HLS_CONCURRENCY = DOWNLOAD_HLS_CONCURRENCY
 private const val IOS_HLS_TIMEOUT_SECONDS = 12.0
 private const val IOS_HLS_PROGRESS_MIN_INTERVAL_SEC = 0.45
 
+internal data class IosHlsDownloadResult(
+    val finalDestinationPath: String,
+    val totalBytes: Long,
+)
+
 @OptIn(ExperimentalForeignApi::class)
 internal suspend fun downloadHlsParallelIos(
     sourceUrl: String,
     sourceHeaders: Map<String, String>,
     partsDir: String,
     tempPath: String,
-    destinationPath: String,
+    finalizeTempFile: (tempPath: String, defaultExtension: String) -> Pair<String, Long?>,
     onAttachCleanup: (() -> Unit) -> Unit,
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
-): Long = coroutineScope {
+): IosHlsDownloadResult = coroutineScope {
     NSFileManager.defaultManager.createDirectoryAtPath(
         path = partsDir,
         withIntermediateDirectories = true,
@@ -297,19 +302,13 @@ internal suspend fun downloadHlsParallelIos(
             }
         }
 
-        if (NSFileManager.defaultManager.fileExistsAtPath(destinationPath)) {
-            NSFileManager.defaultManager.removeItemAtPath(destinationPath, null)
-        }
-        val moved = NSFileManager.defaultManager.moveItemAtPath(
-            srcPath = tempPath,
-            toPath = destinationPath,
-            error = null,
-        )
-        if (!moved) {
-            error("Fertige Datei konnte nicht verschoben werden")
-        }
+        val defaultExtension = if (merger != null || media.initSegmentUrl != null) "mp4" else "ts"
+        val (finalDestinationPath, finalizedSize) = finalizeTempFile(tempPath, defaultExtension)
         NSFileManager.defaultManager.removeItemAtPath(partsDir, null)
-        iosFileSize(destinationPath) ?: downloadedBytes
+        IosHlsDownloadResult(
+            finalDestinationPath = finalDestinationPath,
+            totalBytes = finalizedSize ?: iosFileSize(finalDestinationPath) ?: downloadedBytes,
+        )
     } finally {
         session.finishTasksAndInvalidate()
     }

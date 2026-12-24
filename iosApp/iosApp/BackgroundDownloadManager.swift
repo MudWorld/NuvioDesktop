@@ -31,7 +31,8 @@ private final class ActiveBgEntry {
 /// Runs MP4 block transfers through Apple's background URLSession daemon (nsurlsessiond) so downloads
 /// keep progressing even when the iPhone/iPad screen is locked:
 /// - Cancels any orphaned tasks from previous app launches at startup via `getAllTasks` (Point 3)
-/// - Resolves container-independent relative paths under `Documents/nuvio_downloads` (Point 3)
+/// - Resolves container-independent relative paths under `Library/Application Support/WatchPartyDownloads/staging`
+///   so incomplete `.part` / `.mp4_parts` files never clutter the Files app (`Documents/`).
 /// - Applies the 8s stall reset ONLY after the first byte arrived, allowing up to 45s queue time (Point 1)
 /// - Forwards HTTP status + `Retry-After` headers for cooperative exponential backoff (Point 2)
 final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLSessionDownloadDelegate {
@@ -78,6 +79,12 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
         if alreadyInstalled { return }
 
         BackgroundDownloadBridge.shared.host = self
+        let appSupportRoot = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent("Application Support", isDirectory: true)
+            .appendingPathComponent("WatchPartyDownloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: appSupportRoot, withIntermediateDirectories: true, attributes: nil)
+        setExcludedFromBackup(path: appSupportRoot.path)
         let activeSession = self.session
 
         // Cancel orphaned nsurlsessiond tasks from previous app launches before new transfers start.
@@ -177,9 +184,18 @@ final class BackgroundDownloadManager: NSObject, IosBackgroundTransferHost, URLS
             return nil
         }
         let root = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-            .appendingPathComponent("Documents", isDirectory: true)
-            .appendingPathComponent("nuvio_downloads", isDirectory: true)
+            .appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent("Application Support", isDirectory: true)
+            .appendingPathComponent("WatchPartyDownloads", isDirectory: true)
+            .appendingPathComponent("staging", isDirectory: true)
         return root.appendingPathComponent(cleaned)
+    }
+
+    func setExcludedFromBackup(path: String) {
+        var url = URL(fileURLWithPath: path)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
     }
 
     private func parseRetryAfterSeconds(from task: URLSessionTask) -> Int32 {

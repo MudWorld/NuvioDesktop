@@ -67,6 +67,7 @@ import platform.posix.fseek
 import platform.posix.ftell
 import platform.posix.fwrite
 import platform.posix.rewind
+import platform.posix.rmdir
 
 private const val DOWNLOAD_REQUEST_TIMEOUT_SECONDS = 60.0
 private const val DOWNLOAD_RESOURCE_TIMEOUT_SECONDS = 24.0 * 60.0 * 60.0
@@ -199,30 +200,43 @@ internal actual object DownloadsPlatformDownloader {
         val handle = IosDownloadsTaskHandle(job)
 
         scope.launch {
-            val downloadsDirectory = downloadsDirectoryPath()
-            val destinationPath = "$downloadsDirectory/${request.destinationFileName}"
-            val tempPath = "$downloadsDirectory/${request.destinationFileName}.part"
-            val hlsPartsPath = "$downloadsDirectory/${request.destinationFileName}.hls_parts"
-            val mp4PartsRelDir = "${request.destinationFileName}.mp4_parts"
-            val mp4PartsPath = "$downloadsDirectory/$mp4PartsRelDir"
+            val isArtwork = IosDownloadFilesLayout.isArtworkDownloadFile(request.destinationFileName)
+            val stagingDir = downloadStagingDirectoryPath()
+            val stagingKey = IosDownloadFilesLayout.stagingKeyFor(request.destinationFileName)
+            val tempRelPath = "$stagingKey.part"
+            val tempPath = "$stagingDir/$tempRelPath"
+            val hlsPartsPath = "$stagingDir/$stagingKey.hls_parts"
+            val mp4PartsRelDir = "$stagingKey.mp4_parts"
+            val mp4PartsPath = "$stagingDir/$mp4PartsRelDir"
+            val plannedExtension = request.destinationFileName.substringAfterLast('.', missingDelimiterValue = "mp4")
 
             try {
-                DownloadSubtitles.prepare(request.item, NSURL.fileURLWithPath(destinationPath).absoluteString!!)
-                if (HlsPlaylistParser.isHlsUrl(request.sourceUrl)) {
-                    val finalSize = downloadHlsParallelIos(
+                if (!isArtwork) {
+                    migrateLegacyPartialFilesIfNeeded(request.destinationFileName)
+                }
+                if (!isArtwork && HlsPlaylistParser.isHlsUrl(request.sourceUrl)) {
+                    val hlsResult = downloadHlsParallelIos(
                         sourceUrl = request.sourceUrl,
                         sourceHeaders = request.sourceHeaders,
                         partsDir = hlsPartsPath,
                         tempPath = tempPath,
-                        destinationPath = destinationPath,
+                        finalizeTempFile = { readyTempPath, defaultExtension ->
+                            val finalized = finalizeVideoToFilesApp(
+                                item = request.item,
+                                tempPath = readyTempPath,
+                                fallbackExtension = defaultExtension,
+                            )
+                            finalized.path to finalized.sizeBytes
+                        },
                         onAttachCleanup = { cleanup -> handle.attachCleanup(cleanup) },
                         onProgress = onProgress,
                     )
-                    val localFileUri = NSURL.fileURLWithPath(destinationPath).absoluteString ?: "file://$destinationPath"
-                    onSuccess(localFileUri, finalSize)
+                    val localFileUri = fileUriForPath(hlsResult.finalDestinationPath)
+                    prepareSubtitlesSafely(request.item, localFileUri)
+                    onSuccess(localFileUri, hlsResult.totalBytes)
                     return@launch
                 }
-                if (isMultiRangeCandidateFile(request.destinationFileName) && fileSizeOrNull(tempPath) == null) {
+                if (!isArtwork && isMultiRangeCandidateFile(request.destinationFileName) && fileSizeOrNull(tempPath) == null) {
                     val probe = probeByteRangeSupportIos(request)
                     if (probe.supportsRanges && probe.totalBytes != null) {
                         val blocks = computeDownloadWorkBlocks(probe.totalBytes)
@@ -236,7 +250,7 @@ internal actual object DownloadsPlatformDownloader {
                                     partsRelDir = mp4PartsRelDir,
                                     partsDir = mp4PartsPath,
                                     tempPath = tempPath,
-                                    destinationPath = destinationPath,
+                                    fallbackExtension = plannedExtension,
                                     handle = handle,
                                     onProgress = onProgress,
                                 )
@@ -248,24 +262,27 @@ internal actual object DownloadsPlatformDownloader {
                                 releaseHostDownload(request.sourceUrl)
                             }
                             if (multiResult != null) {
-                                val localFileUri = NSURL.fileURLWithPath(destinationPath).absoluteString ?: "file://$destinationPath"
-                                onSuccess(localFileUri, multiResult)
+                                prepareSubtitlesSafely(request.item, multiResult.localFileUri)
+                                onSuccess(multiResult.localFileUri, multiResult.sizeBytes)
                                 return@launch
                             }
                         }
                     } else if (BackgroundDownloadBridge.host != null) {
-                        val singleBgSize = downloadSingleViaBgHostIos(
+                        val singleBgReady = downloadSingleViaBgHostIos(
                             request = request,
-                            tempRelPath = "${request.destinationFileName}.part",
-                            tempPath = tempPath,
-                            destinationPath = destinationPath,
+                            tempRelPath = tempRelPath,
                             expectedTotalBytes = probe.totalBytes,
                             handle = handle,
                             onProgress = onProgress,
                         )
-                        if (singleBgSize != null) {
-                            val localFileUri = NSURL.fileURLWithPath(destinationPath).absoluteString ?: "file://$destinationPath"
-                            onSuccess(localFileUri, singleBgSize)
+                        if (singleBgReady) {
+                            val finalized = finalizeVideoToFilesApp(
+                                item = request.item,
+                                tempPath = tempPath,
+                                fallbackExtension = plannedExtension,
+                            )
+                            prepareSubtitlesSafely(request.item, finalized.localFileUri)
+                            onSuccess(finalized.localFileUri, finalized.sizeBytes ?: probe.totalBytes)
                             return@launch
                         }
                     }
@@ -309,19 +326,22 @@ internal actual object DownloadsPlatformDownloader {
                     contentLength = result.contentLength,
                 )
 
-                removePathIfExists(destinationPath)
-                val moved = NSFileManager.defaultManager.moveItemAtPath(
-                    srcPath = tempPath,
-                    toPath = destinationPath,
-                    error = null,
-                )
-                if (!moved) {
-                    error(runBlocking { getString(Res.string.downloads_error_finalize_file_failed) })
+                val finalized = if (isArtwork) {
+                    finalizeArtworkFile(
+                        destinationFileName = request.destinationFileName,
+                        tempPath = tempPath,
+                    )
+                } else {
+                    finalizeVideoToFilesApp(
+                        item = request.item,
+                        tempPath = tempPath,
+                        fallbackExtension = plannedExtension,
+                    )
                 }
-
-                val localFileUri = NSURL.fileURLWithPath(destinationPath).absoluteString ?: "file://$destinationPath"
-                val finalSize = fileSizeOrNull(destinationPath)
-                onSuccess(localFileUri, totalBytes ?: finalSize)
+                if (!isArtwork) {
+                    prepareSubtitlesSafely(request.item, finalized.localFileUri)
+                }
+                onSuccess(finalized.localFileUri, totalBytes ?: finalized.sizeBytes)
             } catch (_: CancellationException) {
                 handle.cancelNativeTask()
             } catch (error: Throwable) {
@@ -332,55 +352,101 @@ internal actual object DownloadsPlatformDownloader {
         return handle
     }
 
-    actual fun restoreItem(item: DownloadItem): DownloadItem =
+    actual fun restoreItem(item: DownloadItem): DownloadItem {
+        migrateArtworkFilesIfNeeded(item)
         if (item.status == DownloadStatus.Downloading) {
-            item.copy(status = DownloadStatus.Paused, errorMessage = null)
-        } else {
-            item
+            migrateLegacyPartialFilesIfNeeded(item.fileName)
+            return item.copy(status = DownloadStatus.Paused, errorMessage = null)
         }
+        if (item.status != DownloadStatus.Completed) {
+            migrateLegacyPartialFilesIfNeeded(item.fileName)
+            return item
+        }
+
+        val existingPath = resolveExistingFilePath(item.localFileUri, item.fileName) ?: return item
+        val currentExt = existingPath.substringAfterLast('.', missingDelimiterValue = "mp4")
+        val detectedExt = IosDownloadFilesLayout.detectVideoContainerExtension(
+            firstBytes = readHeadBytesIos(existingPath, 256),
+            fallbackExtension = currentExt,
+        )
+        val targetRelPath = IosDownloadFilesLayout.buildFilesAppRelativePath(
+            item = item,
+            extensionOverride = detectedExt,
+        )
+        if (!IosDownloadFilesLayout.shouldMigrateCompletedDownload(existingPath, targetRelPath)) {
+            BackgroundDownloadBridge.host?.setExcludedFromBackup(existingPath)
+            migrateSubtitlesForVideoPath(oldVideoPath = existingPath, newVideoPath = existingPath)
+            val rebasedUri = fileUriForPath(existingPath)
+            return if (rebasedUri != item.localFileUri) item.copy(localFileUri = rebasedUri) else item
+        }
+
+        val targetPath = "${documentsDirectoryPath()}/$targetRelPath"
+        ensureParentDirectoryForFilesApp(targetPath)
+        if (!existingPath.equals(targetPath, ignoreCase = true)) {
+            removePathIfExists(targetPath)
+            val moved = NSFileManager.defaultManager.moveItemAtPath(
+                srcPath = existingPath,
+                toPath = targetPath,
+                error = null,
+            )
+            if (!moved) {
+                val rebasedUri = fileUriForPath(existingPath)
+                return if (rebasedUri != item.localFileUri) item.copy(localFileUri = rebasedUri) else item
+            }
+        }
+        BackgroundDownloadBridge.host?.setExcludedFromBackup(targetPath)
+        migrateSubtitlesForVideoPath(oldVideoPath = existingPath, newVideoPath = targetPath)
+        pruneEmptyParentDirsWithinDocuments(existingPath)
+        return item.copy(localFileUri = fileUriForPath(targetPath))
+    }
 
     actual fun removeFile(localFileUri: String?): Boolean {
         if (localFileUri.isNullOrBlank()) return false
-        val path = localFileUri.toLocalPath() ?: return false
-        if (NSFileManager.defaultManager.fileExistsAtPath(path)) {
-            return removePathIfExists(path)
+        val path = resolveExistingFilePath(localFileUri, "")
+            ?: localFileUri.toLocalPath()
+            ?: return false
+        val isArtwork = IosDownloadFilesLayout.isArtworkDownloadFile(path.substringAfterLast('/'))
+        if (!isArtwork) {
+            DownloadSubtitleStorage(fileUriForPath(path)).remove()
         }
-
-        val fileName = path.substringAfterLast('/').takeIf { it.isNotBlank() } ?: return false
-        return removePathIfExists("${downloadsDirectoryPath()}/$fileName")
+        val removed = removePathIfExists(path)
+        pruneEmptyParentDirsWithinDocuments(path)
+        return removed
     }
 
     actual fun removePartialFile(destinationFileName: String): Boolean {
-        val destinationPath = "${downloadsDirectoryPath()}/$destinationFileName"
-        DownloadSubtitleStorage(NSURL.fileURLWithPath(destinationPath).absoluteString!!).remove()
-        val partRemoved = removePathIfExists("$destinationPath.part")
-        val hlsRemoved = removePathIfExists("$destinationPath.hls_parts")
-        val mp4PartsRemoved = removePathIfExists("$destinationPath.mp4_parts")
-        return partRemoved && hlsRemoved && mp4PartsRemoved
+        val stagingDir = downloadStagingDirectoryPath()
+        val stagingKey = IosDownloadFilesLayout.stagingKeyFor(destinationFileName)
+        val stagingBase = "$stagingDir/$stagingKey"
+        val partRemoved = removePathIfExists("$stagingBase.part")
+        val hlsRemoved = removePathIfExists("$stagingBase.hls_parts")
+        val mp4PartsRemoved = removePathIfExists("$stagingBase.mp4_parts")
+
+        val legacyBase = "${legacyDownloadsDirectoryPath()}/$destinationFileName"
+        removePathIfExists("$legacyBase.subtitles")
+        val legacyPartRemoved = removePathIfExists("$legacyBase.part")
+        val legacyHlsRemoved = removePathIfExists("$legacyBase.hls_parts")
+        val legacyMp4Removed = removePathIfExists("$legacyBase.mp4_parts")
+        pruneEmptyParentDirsWithinDocuments(legacyBase)
+        return partRemoved && hlsRemoved && mp4PartsRemoved && legacyPartRemoved && legacyHlsRemoved && legacyMp4Removed
     }
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {
-        localFileUri?.toLocalPath()
-            ?.takeIf { NSFileManager.defaultManager.fileExistsAtPath(it) }
-            ?.let { path ->
-                return NSURL.fileURLWithPath(path).absoluteString ?: "file://$path"
-            }
-
-        val fileName = destinationFileName.trim().takeIf { it.isNotBlank() }
-            ?: localFileUri?.toLocalPath()?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-            ?: return null
-        val currentPath = "${downloadsDirectoryPath()}/$fileName"
-        return if (NSFileManager.defaultManager.fileExistsAtPath(currentPath)) {
-            NSURL.fileURLWithPath(currentPath).absoluteString ?: "file://$currentPath"
-        } else {
-            null
-        }
+        val existingPath = resolveExistingFilePath(localFileUri, destinationFileName) ?: return null
+        return fileUriForPath(existingPath)
     }
 
     actual fun openDownloadsDirectory(): Boolean {
-        val url = NSURL.fileURLWithPath(downloadsDirectoryPath())
+        val docsFileUrl = NSURL.fileURLWithPath(documentsDirectoryPath()).absoluteString ?: return false
+        val sharedDocsUrlString = if (docsFileUrl.startsWith("file://")) {
+            "shareddocuments://" + docsFileUrl.removePrefix("file://")
+        } else {
+            docsFileUrl
+        }
+        val targetUrl = NSURL.URLWithString(sharedDocsUrlString)
+            ?: NSURL.fileURLWithPath(documentsDirectoryPath())
         UIApplication.sharedApplication.openURL(
-            url = url,
+            url = targetUrl,
             options = emptyMap<Any?, Any>(),
             completionHandler = null,
         )
@@ -588,10 +654,16 @@ private fun NSURLResponse?.toDownloadResult(): IosDownloadResult {
     )
 }
 
+private data class IosFinalizedFile(
+    val path: String,
+    val localFileUri: String,
+    val sizeBytes: Long?,
+)
+
 @OptIn(ExperimentalForeignApi::class)
-private fun downloadsDirectoryPath(): String {
+private fun documentsDirectoryPath(): String {
     val root = NSHomeDirectory().trimEnd('/')
-    val path = "$root/Documents/nuvio_downloads"
+    val path = "$root/Documents"
     NSFileManager.defaultManager.createDirectoryAtPath(
         path = path,
         withIntermediateDirectories = true,
@@ -599,6 +671,271 @@ private fun downloadsDirectoryPath(): String {
         error = null,
     )
     return path
+}
+
+private fun legacyDownloadsDirectoryPath(): String =
+    "${documentsDirectoryPath()}/${IosDownloadFilesLayout.LEGACY_NUVIO_DOWNLOADS_FOLDER}"
+
+@OptIn(ExperimentalForeignApi::class)
+private fun appSupportDownloadsRootPath(): String {
+    val root = NSHomeDirectory().trimEnd('/')
+    val path = "$root/Library/Application Support/${IosDownloadFilesLayout.APP_SUPPORT_ROOT_NAME}"
+    NSFileManager.defaultManager.createDirectoryAtPath(
+        path = path,
+        withIntermediateDirectories = true,
+        attributes = null,
+        error = null,
+    )
+    BackgroundDownloadBridge.host?.setExcludedFromBackup(path)
+    return path
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun downloadArtworkDirectoryPath(): String {
+    val path = "${appSupportDownloadsRootPath()}/${IosDownloadFilesLayout.ARTWORK_SUBDIR}"
+    NSFileManager.defaultManager.createDirectoryAtPath(
+        path = path,
+        withIntermediateDirectories = true,
+        attributes = null,
+        error = null,
+    )
+    return path
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun downloadStagingDirectoryPath(): String {
+    val path = "${appSupportDownloadsRootPath()}/${IosDownloadFilesLayout.STAGING_SUBDIR}"
+    NSFileManager.defaultManager.createDirectoryAtPath(
+        path = path,
+        withIntermediateDirectories = true,
+        attributes = null,
+        error = null,
+    )
+    return path
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun fileUriForPath(path: String): String =
+    NSURL.fileURLWithPath(path).absoluteString ?: "file://$path"
+
+@OptIn(ExperimentalForeignApi::class)
+private fun ensureParentDirectoryForFilesApp(filePath: String) {
+    val parent = filePath.substringBeforeLast('/', "")
+    if (parent.isBlank()) return
+    NSFileManager.defaultManager.createDirectoryAtPath(
+        path = parent,
+        withIntermediateDirectories = true,
+        attributes = null,
+        error = null,
+    )
+    // Mark every created folder inside Documents/ as excluded from iCloud Backup while staying visible in Files.
+    val docsRoot = documentsDirectoryPath().trimEnd('/')
+    var dir = parent.trimEnd('/')
+    while (dir.length > docsRoot.length && dir.startsWith("$docsRoot/")) {
+        BackgroundDownloadBridge.host?.setExcludedFromBackup(dir)
+        dir = dir.substringBeforeLast('/', "")
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun finalizeVideoToFilesApp(
+    item: DownloadItem,
+    tempPath: String,
+    fallbackExtension: String,
+): IosFinalizedFile {
+    val detectedExt = IosDownloadFilesLayout.detectVideoContainerExtension(
+        firstBytes = readHeadBytesIos(tempPath, 256),
+        fallbackExtension = fallbackExtension,
+    )
+    val relPath = IosDownloadFilesLayout.buildFilesAppRelativePath(
+        item = item,
+        extensionOverride = detectedExt,
+    )
+    val destinationPath = "${documentsDirectoryPath()}/$relPath"
+    ensureParentDirectoryForFilesApp(destinationPath)
+    removePathIfExists(destinationPath)
+    val moved = NSFileManager.defaultManager.moveItemAtPath(
+        srcPath = tempPath,
+        toPath = destinationPath,
+        error = null,
+    )
+    if (!moved) {
+        error(runBlocking { getString(Res.string.downloads_error_finalize_file_failed) })
+    }
+    BackgroundDownloadBridge.host?.setExcludedFromBackup(destinationPath)
+    return IosFinalizedFile(
+        path = destinationPath,
+        localFileUri = fileUriForPath(destinationPath),
+        sizeBytes = fileSizeOrNull(destinationPath),
+    )
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun finalizeArtworkFile(
+    destinationFileName: String,
+    tempPath: String,
+): IosFinalizedFile {
+    val destinationPath = "${downloadArtworkDirectoryPath()}/$destinationFileName"
+    removePathIfExists(destinationPath)
+    val moved = NSFileManager.defaultManager.moveItemAtPath(
+        srcPath = tempPath,
+        toPath = destinationPath,
+        error = null,
+    )
+    if (!moved) {
+        error(runBlocking { getString(Res.string.downloads_error_finalize_file_failed) })
+    }
+    BackgroundDownloadBridge.host?.setExcludedFromBackup(destinationPath)
+    return IosFinalizedFile(
+        path = destinationPath,
+        localFileUri = fileUriForPath(destinationPath),
+        sizeBytes = fileSizeOrNull(destinationPath),
+    )
+}
+
+private suspend fun prepareSubtitlesSafely(item: DownloadItem, localVideoUri: String) {
+    try {
+        DownloadSubtitles.prepare(item, localVideoUri)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        // Keep the finished video playable even if fetching subtitles fails.
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun resolveExistingFilePath(localFileUri: String?, destinationFileName: String): String? {
+    val fm = NSFileManager.defaultManager
+    val directPath = localFileUri?.toLocalPath()
+    if (directPath != null && fm.fileExistsAtPath(directPath)) {
+        return directPath
+    }
+    if (directPath != null) {
+        IosDownloadFilesLayout.extractDocumentsRelativePath(directPath)?.let { rel ->
+            val rebased = "${documentsDirectoryPath()}/$rel"
+            if (fm.fileExistsAtPath(rebased)) return rebased
+        }
+        IosDownloadFilesLayout.extractAppSupportRelativePath(directPath)?.let { rel ->
+            val rebased = "${appSupportDownloadsRootPath()}/$rel"
+            if (fm.fileExistsAtPath(rebased)) return rebased
+        }
+    }
+
+    val fileName = destinationFileName.trim().takeIf { it.isNotBlank() }
+        ?: directPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+        ?: return null
+    if (IosDownloadFilesLayout.isArtworkDownloadFile(fileName)) {
+        val artworkPath = "${downloadArtworkDirectoryPath()}/$fileName"
+        if (fm.fileExistsAtPath(artworkPath)) return artworkPath
+    }
+    val legacyPath = "${legacyDownloadsDirectoryPath()}/$fileName"
+    if (fm.fileExistsAtPath(legacyPath)) return legacyPath
+    val docsDirectPath = "${documentsDirectoryPath()}/$fileName"
+    if (fm.fileExistsAtPath(docsDirectPath)) return docsDirectPath
+    return null
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun migrateArtworkFilesIfNeeded(item: DownloadItem) {
+    val fm = NSFileManager.defaultManager
+    val legacyDir = legacyDownloadsDirectoryPath()
+    if (!fm.fileExistsAtPath(legacyDir)) return
+    val names = listOfNotNull(
+        item.posterFileName,
+        item.thumbnailFileName,
+        item.logoFileName,
+        item.backgroundFileName,
+    ).distinct()
+    for (name in names) {
+        if (name.isBlank() || '/' in name) continue
+        val oldPath = "$legacyDir/$name"
+        if (!fm.fileExistsAtPath(oldPath)) continue
+        val newPath = "${downloadArtworkDirectoryPath()}/$name"
+        if (fm.fileExistsAtPath(newPath)) {
+            removePathIfExists(oldPath)
+        } else {
+            fm.moveItemAtPath(srcPath = oldPath, toPath = newPath, error = null)
+        }
+        removePathIfExists("$oldPath.subtitles")
+        pruneEmptyParentDirsWithinDocuments(oldPath)
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun migrateLegacyPartialFilesIfNeeded(destinationFileName: String) {
+    if (destinationFileName.isBlank()) return
+    val fm = NSFileManager.defaultManager
+    val legacyDir = legacyDownloadsDirectoryPath()
+    if (!fm.fileExistsAtPath(legacyDir)) return
+    val stagingDir = downloadStagingDirectoryPath()
+    val stagingKey = IosDownloadFilesLayout.stagingKeyFor(destinationFileName)
+    val pairs = listOf(
+        "$legacyDir/$destinationFileName.part" to "$stagingDir/$stagingKey.part",
+        "$legacyDir/$destinationFileName.hls_parts" to "$stagingDir/$stagingKey.hls_parts",
+        "$legacyDir/$destinationFileName.mp4_parts" to "$stagingDir/$stagingKey.mp4_parts",
+    )
+    for ((oldPath, newPath) in pairs) {
+        if (!fm.fileExistsAtPath(oldPath)) continue
+        if (fm.fileExistsAtPath(newPath)) {
+            removePathIfExists(oldPath)
+        } else {
+            fm.moveItemAtPath(srcPath = oldPath, toPath = newPath, error = null)
+        }
+        pruneEmptyParentDirsWithinDocuments(oldPath)
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun migrateSubtitlesForVideoPath(oldVideoPath: String, newVideoPath: String) {
+    val fm = NSFileManager.defaultManager
+    val targetDir = iosSubtitleStorageDirectoryForVideoPath(newVideoPath)
+    val candidates = listOf(
+        "$oldVideoPath.subtitles",
+        iosSubtitleStorageDirectoryForVideoPath(oldVideoPath),
+    ).distinct().filter { it != targetDir }
+    for (srcDir in candidates) {
+        if (!fm.fileExistsAtPath(srcDir)) continue
+        if (fm.fileExistsAtPath(targetDir)) {
+            removePathIfExists(srcDir)
+        } else {
+            val parent = targetDir.substringBeforeLast('/', "")
+            if (parent.isNotBlank()) {
+                fm.createDirectoryAtPath(
+                    path = parent,
+                    withIntermediateDirectories = true,
+                    attributes = null,
+                    error = null,
+                )
+            }
+            fm.moveItemAtPath(srcPath = srcDir, toPath = targetDir, error = null)
+            BackgroundDownloadBridge.host?.setExcludedFromBackup(targetDir)
+        }
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun pruneEmptyParentDirsWithinDocuments(filePath: String) {
+    val docsRoot = documentsDirectoryPath().trimEnd('/')
+    var current = filePath.trimEnd('/').substringBeforeLast('/', "")
+    while (current.length > docsRoot.length && current.startsWith("$docsRoot/")) {
+        if (rmdir(current) != 0) break
+        current = current.substringBeforeLast('/', "")
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun readHeadBytesIos(path: String, maxBytes: Int): ByteArray {
+    if (maxBytes <= 0) return ByteArray(0)
+    val file = fopen(path, "rb") ?: return ByteArray(0)
+    return try {
+        val buf = ByteArray(maxBytes)
+        val read = buf.usePinned { pinned ->
+            fread(pinned.addressOf(0), 1.convert(), maxBytes.convert(), file).toInt()
+        }
+        if (read <= 0) ByteArray(0) else buf.copyOf(read)
+    } finally {
+        fclose(file)
+    }
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -681,7 +1018,7 @@ private fun fileSizeOrNull(path: String): Long? {
 private fun String.toLocalPath(): String? {
     val value = trim()
     if (value.startsWith("file:")) {
-        return NSURL(string = value).path ?: value.removePrefix("file://")
+        return NSURL.URLWithString(value)?.path ?: value.removePrefix("file://")
     }
     return value.takeIf { it.isNotBlank() }
 }
@@ -838,10 +1175,10 @@ private suspend fun downloadMp4MultiRangeIos(
     partsRelDir: String,
     partsDir: String,
     tempPath: String,
-    destinationPath: String,
+    fallbackExtension: String,
     handle: IosDownloadsTaskHandle,
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
-): Long? = coroutineScope {
+): IosFinalizedFile? = coroutineScope {
     val fm = NSFileManager.defaultManager
     val metaPath = "$partsDir/meta.txt"
     val existingTotal = readSmallTextIos(metaPath)?.trim()?.toLongOrNull()
@@ -1113,30 +1450,24 @@ private suspend fun downloadMp4MultiRangeIos(
         fclose(out)
     }
 
-    removePathIfExists(destinationPath)
-    val moved = fm.moveItemAtPath(
-        srcPath = tempPath,
-        toPath = destinationPath,
-        error = null,
+    val finalized = finalizeVideoToFilesApp(
+        item = request.item,
+        tempPath = tempPath,
+        fallbackExtension = fallbackExtension,
     )
-    if (!moved) {
-        error(runBlocking { getString(Res.string.downloads_error_finalize_file_failed) })
-    }
     removePathIfExists(partsDir)
-    fileSizeOrNull(destinationPath) ?: totalBytes
+    finalized.copy(sizeBytes = finalized.sizeBytes ?: totalBytes)
 }
 
 @OptIn(ExperimentalForeignApi::class)
 private suspend fun downloadSingleViaBgHostIos(
     request: DownloadPlatformRequest,
     tempRelPath: String,
-    tempPath: String,
-    destinationPath: String,
     expectedTotalBytes: Long?,
     handle: IosDownloadsTaskHandle,
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
-): Long? {
-    val bgHost = BackgroundDownloadBridge.host ?: return null
+): Boolean {
+    val bgHost = BackgroundDownloadBridge.host ?: return false
     val transferId = "${request.item.id}_single"
     retainBgBridgeTransfer()
     handle.attachCleanup { bgHost.cancelTransfer(transferId) }
@@ -1156,21 +1487,12 @@ private suspend fun downloadSingleViaBgHostIos(
             expectedBytes = -1L,
             onProgress = { written -> onProgress(written, expectedTotalBytes) },
         )
-        removePathIfExists(destinationPath)
-        val moved = NSFileManager.defaultManager.moveItemAtPath(
-            srcPath = tempPath,
-            toPath = destinationPath,
-            error = null,
-        )
-        if (!moved) {
-            error(runBlocking { getString(Res.string.downloads_error_finalize_file_failed) })
-        }
-        fileSizeOrNull(destinationPath) ?: expectedTotalBytes
+        true
     } catch (cancelled: CancellationException) {
         bgHost.cancelTransfer(transferId)
         throw cancelled
     } catch (_: Throwable) {
-        null
+        false
     } finally {
         handle.attachCleanup { }
         releaseBgBridgeTransfer()

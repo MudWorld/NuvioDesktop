@@ -20,6 +20,8 @@ interface IosBackgroundTransferHost {
     )
 
     fun cancelTransfer(transferId: String)
+
+    fun setExcludedFromBackup(path: String)
 }
 
 object BackgroundDownloadBridge {
