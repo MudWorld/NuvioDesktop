@@ -14,6 +14,14 @@ on:
           - Debug
           - Release
         default: Release
+      runner:
+        description: GitHub macOS runner pool (macos-26 is widely available; xcode-27 adds iOS 27.1 foldable APIs)
+        required: true
+        type: choice
+        options:
+          - macos-26
+          - xcode-27
+        default: macos-26
 
 permissions:
   contents: read
@@ -25,14 +33,13 @@ concurrency:
 jobs:
   build:
     name: WatchParty iPad unsigned IPA
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 180
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
       IOS_CONFIGURATION: ${{ inputs.configuration }}
       KOTLIN_DAEMON_JVMARGS: -Xmx4096M
-      # The framework link runs inside the Gradle JVM and needs up to ~14 GB (swap is fine on xcode-27).
+      # The framework link runs inside the Gradle JVM and needs up to ~14 GB (swap is fine on macOS runners).
       NUVIO_GRADLE_JVMARGS: -Xmx14336M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1536M
       NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx14336M
       # The WatchParty server answers the app's own Nuvio sync. The anon key is public: every
@@ -63,6 +70,12 @@ jobs:
 
       - name: Toolchain
         run: |
+          if [[ -d "/Applications/Xcode_27.1.app/Contents/Developer" ]]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer" >> "${GITHUB_ENV}"
+            export DEVELOPER_DIR="/Applications/Xcode_27.1.app/Contents/Developer"
+          fi
+          ls -d /Applications/Xcode*.app || true
+          xcode-select -p
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           touch local.properties

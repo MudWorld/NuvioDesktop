@@ -41,6 +41,19 @@ fi
 if [[ -n "${NUVIO_KOTLIN_NATIVE_JVMARGS:-}" ]]; then
     build_environment+=("ORG_GRADLE_PROJECT_kotlin.native.jvmArgs=${NUVIO_KOTLIN_NATIVE_JVMARGS}")
 fi
+ios_sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+sdk_major="${ios_sdk_version%%.*}"
+if [[ "${ios_sdk_version}" == *.* ]]; then
+    sdk_rest="${ios_sdk_version#*.}"
+    sdk_minor="${sdk_rest%%.*}"
+else
+    sdk_minor=0
+fi
+extra_xcodebuild_args=()
+if (( sdk_major < 27 || (sdk_major == 27 && sdk_minor < 1) )); then
+    echo "iOS SDK ${ios_sdk_version} < 27.1: compiling without iOS 27.1 foldable APIs (-DDISABLE_IOS27_FOLDABLE)"
+    extra_xcodebuild_args+=("OTHER_SWIFT_FLAGS=-DDISABLE_IOS27_FOLDABLE")
+fi
 "${build_environment[@]}" \
     xcodebuild \
     -project iosApp/iosApp.xcodeproj \
@@ -52,6 +65,7 @@ fi
     CODE_SIGNING_ALLOWED=NO \
     CODE_SIGNING_REQUIRED=NO \
     CODE_SIGN_IDENTITY= \
+    ${extra_xcodebuild_args[@]+"${extra_xcodebuild_args[@]}"} \
     build
 
 app_path="${derived_data}/Build/Products/${configuration}-iphoneos/WatchParty.app"
