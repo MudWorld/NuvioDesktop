@@ -384,7 +384,7 @@ private fun SmartDownloadsRow(enabled: Boolean) {
                 Text("Smart Downloads", style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 Text(
-                    "Ist eine heruntergeladene Folge zu Ende geschaut, wird sie gelöscht und die nächste geladen.",
+                    "Standardmäßig aus, damit Offline-Folgen behalten werden. Wenn an, wird eine komplett zu Ende geschaute Folge gelöscht und die nächste geladen.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

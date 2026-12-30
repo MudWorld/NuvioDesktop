@@ -902,6 +902,7 @@ internal fun MainAppContent(
 
         fun openDownloadedItem(item: DownloadItem) {
             val sourceUrl = DownloadsRepository.playableLocalFileUri(item) ?: return
+            DownloadsRepository.clearWatchedMark(item.id)
             val resumeEntry = item.videoId
                 .takeIf { it.isNotBlank() }
                 ?.let(WatchProgressRepository::progressForVideo)

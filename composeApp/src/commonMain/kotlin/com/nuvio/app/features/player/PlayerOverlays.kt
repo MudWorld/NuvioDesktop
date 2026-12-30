@@ -75,6 +75,7 @@ internal data class GestureFeedbackState(
     val secondaryMessageArgs: List<Any> = emptyList(),
     val secondaryMessageColor: Color? = null,
     val level: Float? = null,
+    val isLive: Boolean = false,
 )
 
 

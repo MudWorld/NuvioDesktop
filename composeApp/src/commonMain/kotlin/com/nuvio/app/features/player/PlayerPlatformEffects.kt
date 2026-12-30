@@ -10,6 +10,9 @@ interface PlayerGestureController {
     fun setBrightness(level: Float): Float?
     fun currentVolume(): PlayerAudioLevel?
     fun setVolume(level: Float): PlayerAudioLevel?
+    fun setVolumeImmediate(level: Float): PlayerAudioLevel? =
+        setVolume(level).also { commitPendingAdjustments() }
+    fun commitPendingAdjustments() = Unit
 }
 
 data class PlayerAudioLevel(
@@ -54,12 +57,16 @@ fun rememberPlayerGestureController(restoreBrightness: Boolean): PlayerGestureCo
         }
         onDispose {}
     }
-    return remember(controller) {
+    return remember(controller, restoreBrightness) {
         object : PlayerGestureController by controller {
             override fun setBrightness(level: Float): Float? {
                 if (!level.isFinite()) return null
                 return controller.setBrightness(level.coerceIn(0f, 1f))
-                    ?.also(PlayerSettingsStorage::savePlaybackBrightness)
+                    ?.also { applied ->
+                        if (restoreBrightness) {
+                            PlayerSettingsStorage.savePlaybackBrightness(applied)
+                        }
+                    }
             }
         }
     }

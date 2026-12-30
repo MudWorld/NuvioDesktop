@@ -520,16 +520,47 @@ private fun PlayerScreenRuntime.BindSourcePreferenceLearning() {
         if (errorMessage == null) return@LaunchedEffect
         SourcePreferenceRepository.recordFailure(SmartStreamSelector.providerKey(currentStreamForPreferences()))
     }
-    // WatchParty: Smart Downloads — a downloaded episode watched to 90 % is marked as watched and the next one is
-    // downloaded in the background (the watched one is removed later, never while it plays).
-    val watchedEnough = playbackSnapshot.durationMs > 0L &&
-        playbackSnapshot.positionMs >= playbackSnapshot.durationMs * 9 / 10
-    LaunchedEffect(activeVideoId, watchedEnough) {
+    // WatchParty: Smart Downloads — only mark a downloaded episode after real playback to the end,
+    // never on startup/probe duration glitches or aborted offline playback.
+    val smartDownloadsEnabled by com.nuvio.app.features.downloads.DownloadsRepository.smartDownloads.collectAsStateWithLifecycle()
+    var activeLocalWatchedMs by remember(activePlaybackKey, activeSourceUrl) { mutableStateOf(0L) }
+    val isActivelyPlayingCurrentLocalSource =
+        smartDownloadsEnabled &&
+            !activeSourceUrl.orEmpty().startsWith("http") &&
+            playbackSnapshotKey == activePlaybackKey &&
+            !playbackSnapshot.isLoading &&
+            playbackSnapshot.isPlaying
+    LaunchedEffect(activePlaybackKey, activeSourceUrl, isActivelyPlayingCurrentLocalSource) {
+        if (!isActivelyPlayingCurrentLocalSource) return@LaunchedEffect
+        while (true) {
+            delay(1_000L)
+            activeLocalWatchedMs += 1_000L
+        }
+    }
+    val localDownload = remember(activeSourceUrl, activeVideoId, smartDownloadsEnabled) {
+        if (!smartDownloadsEnabled || activeSourceUrl.orEmpty().startsWith("http")) {
+            null
+        } else {
+            com.nuvio.app.features.downloads.DownloadsRepository.findDownloadByLocalUri(activeSourceUrl)
+                ?: com.nuvio.app.features.downloads.DownloadsRepository.findPlayableDownloadByVideoId(activeVideoId)
+        }
+    }
+    val watchedEnough = localDownload != null &&
+        com.nuvio.app.features.downloads.shouldMarkDownloadedEpisodeWatched(
+            smartDownloadsEnabled = smartDownloadsEnabled,
+            isEpisode = localDownload.isEpisode,
+            isLocalPlayback = !activeSourceUrl.orEmpty().startsWith("http"),
+            snapshotMatchesActivePlayback = playbackSnapshotKey == activePlaybackKey,
+            isLoading = playbackSnapshot.isLoading,
+            isEnded = playbackSnapshot.isEnded,
+            positionMs = playbackSnapshot.positionMs,
+            durationMs = playbackSnapshot.durationMs,
+            expectedRuntimeMinutes = localDownload.episodeRuntimeMinutes,
+            activeWatchedMs = activeLocalWatchedMs,
+        )
+    LaunchedEffect(activePlaybackKey, activeVideoId, watchedEnough) {
         if (!watchedEnough) return@LaunchedEffect
-        if (activeSourceUrl.orEmpty().startsWith("http")) return@LaunchedEffect
-        val download = com.nuvio.app.features.downloads.DownloadsRepository.findDownloadByLocalUri(activeSourceUrl)
-            ?: com.nuvio.app.features.downloads.DownloadsRepository.findPlayableDownloadByVideoId(activeVideoId)
-            ?: return@LaunchedEffect
+        val download = localDownload ?: return@LaunchedEffect
         val next = nextEpisodeInfo?.let { info -> playerMetaVideos.firstOrNull { it.id == info.videoId } }
         com.nuvio.app.features.downloads.DownloadsRepository.onDownloadedEpisodeWatched(download, next)
     }

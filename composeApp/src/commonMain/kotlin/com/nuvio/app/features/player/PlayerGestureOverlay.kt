@@ -108,6 +108,7 @@ private fun PlayerGestureFeedback(
                     val level = feedback.level?.coerceIn(0f, 1f) ?: 0f
                     val trackHeight = minOf(maxHeight / 4, 104.dp)
                     val animatedLevel by animateFloatAsState(level, tween(80), label = "playerGestureLevel")
+                    val displayedLevel = if (feedback.isLive) level else animatedLevel
                     val percent = (level * 100f).roundToInt()
                     Column(
                         modifier = Modifier
@@ -145,7 +146,7 @@ private fun PlayerGestureFeedback(
                                 Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .fillMaxHeight(animatedLevel)
+                                    .fillMaxHeight(displayedLevel)
                                     .background(MaterialTheme.themePalette.accentBrush()),
                             )
                         }

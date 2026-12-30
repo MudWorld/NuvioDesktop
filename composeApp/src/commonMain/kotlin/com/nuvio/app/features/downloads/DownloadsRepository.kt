@@ -27,9 +27,9 @@ object DownloadsRepository {
 
     private val activeHandles = mutableMapOf<String, DownloadsTaskHandle>()
     private val smartScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
-    private const val SmartDownloadsKey = "watchparty_smart_downloads"
-    private val _smartDownloads = MutableStateFlow(true)
-    /** Netflix-style Smart Downloads: a watched episode is removed and the next one is downloaded. On by default. */
+    private const val SmartDownloadsKey = "watchparty_smart_downloads_v2"
+    private val _smartDownloads = MutableStateFlow(false)
+    /** Netflix-style Smart Downloads: opt-in so offline downloads are never silently deleted unless enabled. */
     val smartDownloads: StateFlow<Boolean> = _smartDownloads.asStateFlow()
     private var hasLoaded = false
     private var nextDownloadOrdinal = 0L
@@ -40,8 +40,12 @@ object DownloadsRepository {
         loadFromDisk()
         _smartDownloads.value = runCatching {
             com.nuvio.app.features.streams.StreamLinkCacheStorage.loadEntry(SmartDownloadsKey)
-        }.getOrNull() != "0"
-        removeWatchedDownloads()
+        }.getOrNull() == "1"
+        if (_smartDownloads.value) {
+            removeWatchedDownloads()
+        } else {
+            clearAllWatchedMarks()
+        }
     }
 
     fun setSmartDownloads(enabled: Boolean) {
@@ -49,27 +53,55 @@ object DownloadsRepository {
         runCatching {
             com.nuvio.app.features.streams.StreamLinkCacheStorage.saveEntry(SmartDownloadsKey, if (enabled) "1" else "0")
         }
+        if (!enabled) {
+            clearAllWatchedMarks()
+        }
     }
 
-    /** Smart Downloads: removes downloads that were watched to the end (not the one playing right now). */
+    /** Clears a pending watched mark when the user opens a download to watch or rewatch it. */
+    fun clearWatchedMark(downloadId: String) {
+        ensureLoaded()
+        val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
+        if (item.watchedAtEpochMs != null) {
+            mutateItem(downloadId) { it.copy(watchedAtEpochMs = null) }
+        }
+    }
+
+    private fun clearAllWatchedMarks() {
+        if (_uiState.value.items.none { it.watchedAtEpochMs != null }) return
+        publish { items ->
+            items.map { item ->
+                if (item.watchedAtEpochMs != null) item.copy(watchedAtEpochMs = null) else item
+            }
+        }
+        persist()
+    }
+
+    /** Smart Downloads: removes episode downloads that were genuinely watched to the end (never movies, never active playback). */
     fun removeWatchedDownloads(exceptVideoId: String? = null) {
         if (!_smartDownloads.value) return
         _uiState.value.items
-            .filter { it.watchedAtEpochMs != null && it.status == DownloadStatus.Completed && it.videoId != exceptVideoId }
+            .filter {
+                it.isEpisode &&
+                    it.watchedAtEpochMs != null &&
+                    it.status == DownloadStatus.Completed &&
+                    it.videoId != exceptVideoId
+            }
             .forEach { cancelDownload(it.id) }
     }
 
     /**
-     * Smart Downloads, called by the player when a downloaded episode was watched to the end: marks it for removal
-     * and downloads the next episode (best downloadable link by the learned provider preference, MP4 only).
+     * Smart Downloads, called by the player when a downloaded episode was genuinely watched to the end:
+     * marks it for removal and downloads the next episode (best downloadable link by the learned provider preference).
      */
     fun onDownloadedEpisodeWatched(item: DownloadItem, next: com.nuvio.app.features.details.MetaVideo?) {
         ensureLoaded()
+        if (!_smartDownloads.value || !item.isEpisode) return
         if (item.watchedAtEpochMs == null) mutateItem(item.id) { it.copy(watchedAtEpochMs = DownloadsClock.nowEpochMs()) }
         // part 1 of a split episode: the episode is only done after its last part
         val totalParts = item.partLabel?.let { splitPartLabelPattern.find(it)?.groupValues?.get(2)?.toIntOrNull() } ?: 1
         if (item.partIndex < totalParts) return
-        if (!_smartDownloads.value || next == null || next.season == null || next.episode == null) return
+        if (next == null || next.season == null || next.episode == null) return
         val alreadyThere = _uiState.value.items.any {
             it.parentMetaId == item.parentMetaId && it.seasonNumber == next.season && it.episodeNumber == next.episode
         }

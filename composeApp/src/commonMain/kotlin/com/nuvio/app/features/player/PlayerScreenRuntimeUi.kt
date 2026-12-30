@@ -632,6 +632,8 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
                             showHorizontalSeekPreviewState = gestureCallbacks.showHorizontalSeekPreview,
                             showBrightnessFeedbackState = gestureCallbacks.showBrightnessFeedback,
                             showVolumeFeedbackState = gestureCallbacks.showVolumeFeedback,
+                            showLiveBrightnessFeedbackState = gestureCallbacks.showLiveBrightnessFeedback,
+                            showLiveVolumeFeedbackState = gestureCallbacks.showLiveVolumeFeedback,
                             clearLiveGestureFeedbackState = gestureCallbacks.clearLiveGestureFeedback,
                             revealLockedOverlayState = gestureCallbacks.revealLockedOverlay,
                             commitHorizontalSeekState = gestureCallbacks.commitHorizontalSeek,
@@ -659,7 +661,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
                 resizeMode = resizeMode,
                 playbackEngine = playbackEngineOverride,
                 playerControlsState = playerControlsState,
-                onPlayerControlsAction = { action -> handlePlayerControlsAction(action) },
+                onPlayerControlsAction = { action -> handlePlayerControlsAction(action, keyboardVolumeStepper) },
                 onPlayerControlsEvent = { type, value -> handlePlayerControlsEvent(type, value) },
                 onPlayerControlsScrubChange = { positionMs ->
                     handlePlayerControlsScrubChange(positionMs)
@@ -1039,7 +1041,7 @@ private fun PlayerScreenRuntime.adjustKeyboardVolume(
         deltaSteps = deltaSteps,
         nowEpochMs = com.nuvio.app.features.watchprogress.WatchProgressClock.nowEpochMs(),
     )
-    val applied = controller.setVolume(target) ?: PlayerAudioLevel(
+    val applied = controller.setVolumeImmediate(target) ?: PlayerAudioLevel(
         fraction = target,
         isMuted = target <= 0.001f,
     )
@@ -1047,7 +1049,10 @@ private fun PlayerScreenRuntime.adjustKeyboardVolume(
     return true
 }
 
-private fun PlayerScreenRuntime.handlePlayerControlsAction(action: PlayerControlsAction): Boolean {
+private fun PlayerScreenRuntime.handlePlayerControlsAction(
+    action: PlayerControlsAction,
+    keyboardVolumeStepper: PlayerKeyboardVolumeStepper,
+): Boolean {
     playerControlsLog.d { "action=$action ${playerControlLogContext()}" }
     when (action) {
         PlayerControlsAction.ToggleChrome -> {
@@ -1066,10 +1071,10 @@ private fun PlayerScreenRuntime.handlePlayerControlsAction(action: PlayerControl
         PlayerControlsAction.SeekForward -> return seekFromNativeControls(10_000L)
         PlayerControlsAction.KeyboardSeekForward -> return seekFromNativeControls(10_000L, revealControls = false)
         PlayerControlsAction.KeyboardVolumeDown -> {
-            return adjustKeyboardVolume(deltaSteps = -1, stepper = PlayerKeyboardVolumeStepper())
+            return adjustKeyboardVolume(deltaSteps = -1, stepper = keyboardVolumeStepper)
         }
         PlayerControlsAction.KeyboardVolumeUp -> {
-            return adjustKeyboardVolume(deltaSteps = 1, stepper = PlayerKeyboardVolumeStepper())
+            return adjustKeyboardVolume(deltaSteps = 1, stepper = keyboardVolumeStepper)
         }
         PlayerControlsAction.ResizeMode -> cycleResizeMode()
         PlayerControlsAction.Speed -> cyclePlaybackSpeed()

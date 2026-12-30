@@ -24,6 +24,8 @@ internal data class PlayerSurfaceGestureCallbacks(
     val showHorizontalSeekPreview: State<(Long, Long) -> Unit>,
     val showBrightnessFeedback: State<(Float) -> Unit>,
     val showVolumeFeedback: State<(PlayerAudioLevel) -> Unit>,
+    val showLiveBrightnessFeedback: State<(Float) -> Unit>,
+    val showLiveVolumeFeedback: State<(PlayerAudioLevel) -> Unit>,
     val clearLiveGestureFeedback: State<() -> Unit>,
     val revealLockedOverlay: State<() -> Unit>,
     val isHoldToSpeedGestureActive: State<Boolean>,
@@ -125,6 +127,43 @@ internal fun PlayerScreenRuntime.showHorizontalSeekPreview(previewPositionMs: Lo
         } else {
             Color(0xFFFF9A76)
         },
+    )
+}
+
+internal fun PlayerScreenRuntime.showLiveBrightnessFeedback(level: Float) {
+    val clamped = level.coerceIn(0f, 1f)
+    val percentage = (clamped * 100f).roundToInt()
+    if (gestureMessageJob != null) {
+        gestureMessageJob?.cancel()
+        gestureMessageJob = null
+    }
+    liveGestureFeedback = GestureFeedbackState(
+        messageRes = Res.string.compose_player_brightness_level,
+        messageArgs = listOf("$percentage%"),
+        icon = GestureFeedbackIcon.Brightness,
+        level = clamped,
+        isLive = true,
+    )
+}
+
+internal fun PlayerScreenRuntime.showLiveVolumeFeedback(level: PlayerAudioLevel) {
+    val clamped = if (level.isMuted) 0f else level.fraction.coerceIn(0f, 1f)
+    val percentage = (clamped * 100f).roundToInt()
+    if (gestureMessageJob != null) {
+        gestureMessageJob?.cancel()
+        gestureMessageJob = null
+    }
+    liveGestureFeedback = GestureFeedbackState(
+        messageRes = if (level.isMuted) {
+            Res.string.compose_player_muted
+        } else {
+            Res.string.compose_player_volume_level
+        },
+        messageArgs = if (level.isMuted) emptyList() else listOf("$percentage%"),
+        icon = if (level.isMuted) GestureFeedbackIcon.VolumeMuted else GestureFeedbackIcon.Volume,
+        isDanger = level.isMuted,
+        level = clamped,
+        isLive = true,
     )
 }
 
@@ -459,6 +498,8 @@ internal fun PlayerScreenRuntime.rememberSurfaceGestureCallbacks(): PlayerSurfac
         showHorizontalSeekPreview = rememberUpdatedState(::showHorizontalSeekPreview),
         showBrightnessFeedback = rememberUpdatedState(::showBrightnessFeedback),
         showVolumeFeedback = rememberUpdatedState(::showVolumeFeedback),
+        showLiveBrightnessFeedback = rememberUpdatedState(::showLiveBrightnessFeedback),
+        showLiveVolumeFeedback = rememberUpdatedState(::showLiveVolumeFeedback),
         clearLiveGestureFeedback = rememberUpdatedState(::clearLiveGestureFeedback),
         revealLockedOverlay = rememberUpdatedState(::revealLockedOverlay),
         isHoldToSpeedGestureActive = rememberUpdatedState(isHoldToSpeedGestureActive),
